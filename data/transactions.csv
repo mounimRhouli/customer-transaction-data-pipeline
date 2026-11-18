@@ -1,0 +1,7 @@
+transaction_id,customer_id,transaction_date,category,amount
+T001,C001,2025-01-02,Books,30.00
+T002,C002,2025-01-02,Home,80.00
+T003,C001,2025-01-03,Home,45.50
+T004,C003,2025-01-03,Books,24.00
+T005,C002,2025-01-04,Electronics,150.00
+T006,C001,2025-01-04,Books,15.00
