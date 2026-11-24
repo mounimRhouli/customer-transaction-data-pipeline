@@ -7,12 +7,13 @@ import uuid
 if __package__:
     from .validation import validate_csv
     from .snapshot import input_snapshot
+    from .staging import publish_staged
 else:
     from validation import validate_csv
     from snapshot import input_snapshot
+    from staging import publish_staged
 
 import psycopg2
-from psycopg2.extras import execute_values
 from pyspark.sql import SparkSession, functions as F, types as T
 
 
@@ -48,34 +49,6 @@ def build_metrics(spark, path):
     return count, customers, categories, cleaned, daily
 
 
-def refresh_database(customers, categories, expected_count, transactions=None, daily=None, run_id=None, mode='snapshot'):
-    # This local demo collects the snapshot; use distributed staging for large inputs.
-    if mode not in ('snapshot', 'incremental') or transactions is None:
-        raise ValueError('Expected snapshot or incremental mode and transaction data')
-    transaction_rows = [tuple(row) for row in transactions.collect()]
-    with psycopg2.connect(host=os.environ["PIPELINE_DB_HOST"], dbname=os.environ["PIPELINE_DB_NAME"],
-                          user=os.environ["PIPELINE_DB_USER"], password=os.environ["PIPELINE_DB_PASSWORD"]) as connection:
-        with connection.cursor() as cursor:
-            cursor.execute('SELECT pg_advisory_xact_lock(5938261)')
-            if len(transaction_rows) != expected_count:
-                raise ValueError('Input row count changed during processing')
-            if mode == 'snapshot':
-                cursor.execute('TRUNCATE transactions')
-            execute_values(cursor, """INSERT INTO transactions (transaction_id, customer_id, transaction_date, category, amount) VALUES %s
-                ON CONFLICT (transaction_id) DO UPDATE SET customer_id=EXCLUDED.customer_id, transaction_date=EXCLUDED.transaction_date,
-                category=EXCLUDED.category, amount=EXCLUDED.amount""", transaction_rows)
-            cursor.execute('TRUNCATE customer_metrics, category_metrics, daily_metrics')
-            cursor.execute('INSERT INTO customer_metrics SELECT customer_id, COUNT(*), SUM(amount), MAX(transaction_date) FROM transactions GROUP BY customer_id')
-            cursor.execute('INSERT INTO category_metrics SELECT category, COUNT(*), SUM(amount) FROM transactions GROUP BY category')
-            cursor.execute('INSERT INTO daily_metrics SELECT transaction_date, COUNT(*), SUM(amount), COUNT(DISTINCT customer_id) FROM transactions GROUP BY transaction_date')
-            cursor.execute("SELECT (SELECT COUNT(*) FROM transactions), (SELECT SUM(amount) FROM transactions), (SELECT SUM(total_amount) FROM customer_metrics), (SELECT SUM(total_amount) FROM category_metrics), (SELECT SUM(total_amount) FROM daily_metrics), (SELECT SUM(transaction_count) FROM daily_metrics)")
-            published_count, raw_total, customer_total, category_total, daily_total, daily_count = cursor.fetchone()
-            if not (raw_total == customer_total == category_total == daily_total and daily_count == published_count):
-                raise ValueError('Published totals do not reconcile')
-            if run_id:
-                cursor.execute("UPDATE pipeline_runs SET status='success', completed_at=now(), input_count=%s, published_count=%s, load_mode=%s, quality_report=%s::jsonb WHERE run_id=%s", (expected_count, published_count, mode, json.dumps({'input_rows': expected_count, 'valid_rows': expected_count, 'invalid_rows': 0, 'errors': {}}), run_id))
-
-
 def record_run(run_id, path):
     with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as connection:
         with connection.cursor() as cursor:
@@ -104,7 +77,7 @@ def main(path):
             record_checksum(run_id, checksum)
             spark = SparkSession.builder.appName("TransactionAnalytics").master("local[2]").config("spark.sql.shuffle.partitions", "8").getOrCreate()
             count, customers, categories, transactions, daily = build_metrics(spark, snapshot_path)
-            refresh_database(customers, categories, count, transactions, daily, run_id, os.getenv('PIPELINE_LOAD_MODE', 'snapshot'))
+            publish_staged(transactions, count, run_id, os.getenv('PIPELINE_LOAD_MODE', 'snapshot'))
             print(f"Run {run_id}: refreshed analytics for {count} transactions; SHA-256 {checksum}")
     except Exception as exc:
         record_failure(run_id, exc)

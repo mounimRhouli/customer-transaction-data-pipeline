@@ -23,6 +23,7 @@ jobs:
       PIPELINE_DB_USER: pipeline
       PIPELINE_DB_PASSWORD: pipeline
       PIPELINE_TEST_DATABASE: '1'
+      PIPELINE_TEST_JDBC: '1'
       PGPASSWORD: pipeline
       SPARK_LOCAL_IP: 127.0.0.1
     steps:
@@ -35,6 +36,11 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: pip install pyspark==3.5.0 psycopg2-binary==2.9.9
+      - name: Install verified PostgreSQL JDBC driver
+        run: |
+          curl -fsSL https://jdbc.postgresql.org/download/postgresql-42.7.5.jar -o /tmp/postgresql-42.7.5.jar
+          echo '69020b3bd20984543e817393f2e6c01a890ef2e37a77dd11d6d8508181d079ab  /tmp/postgresql-42.7.5.jar' | sha256sum -c -
+          echo 'PYSPARK_SUBMIT_ARGS=--jars /tmp/postgresql-42.7.5.jar pyspark-shell' >> "$GITHUB_ENV"
       - run: psql -h localhost -U pipeline -d airflow -v ON_ERROR_STOP=1 -f postgres/init.sql
       - run: python -m compileall -q spark airflow/dags dashboard scripts
       - run: python -m unittest discover -s tests -v

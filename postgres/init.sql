@@ -29,6 +29,16 @@ CREATE TABLE daily_metrics (
     unique_customers BIGINT NOT NULL
 );
 
+CREATE TABLE transaction_staging (
+    run_id TEXT NOT NULL,
+    transaction_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    transaction_date DATE NOT NULL,
+    category TEXT NOT NULL,
+    amount NUMERIC(18,2) NOT NULL
+);
+CREATE INDEX transaction_staging_run_idx ON transaction_staging (run_id);
+
 CREATE TABLE pipeline_runs (
     run_id TEXT PRIMARY KEY,
     airflow_run_id TEXT,

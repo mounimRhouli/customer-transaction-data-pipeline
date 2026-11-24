@@ -7,8 +7,9 @@ from pathlib import Path
 
 import psycopg2
 from pyspark.sql import SparkSession
-from spark.transform import build_metrics, refresh_database, record_run, record_failure
+from spark.transform import build_metrics, record_run, record_failure
 from spark.validation import ValidationError, validate_csv
+from spark.staging import publish_staged
 
 
 class PipelineTests(unittest.TestCase):
@@ -36,13 +37,13 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_metrics(self.spark, str(path))
 
-    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE'), 'requires disposable test database')
+    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
     def test_rerun_and_rollback(self):
         count, customers, categories, transactions, daily = build_metrics(self.spark, self.sample)
-        refresh_database(customers, categories, count, transactions, daily)
-        refresh_database(customers, categories, count, transactions, daily)
+        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot')
+        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot')
         with self.assertRaises(ValueError):
-            refresh_database(customers, categories, count + 1, transactions, daily)
+            publish_staged(transactions, count + 1, str(uuid.uuid4()), 'snapshot')
         with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
                               user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
             with conn.cursor() as cur:
@@ -52,13 +53,13 @@ class PipelineTests(unittest.TestCase):
             subset = Path(directory) / 'subset.csv'
             subset.write_text('transaction_id,customer_id,transaction_date,category,amount\nT1,C1,2025-01-01,Books,1.00\n')
             new_count, new_customers, new_categories, new_transactions, new_daily = build_metrics(self.spark, str(subset))
-            refresh_database(new_customers, new_categories, new_count, new_transactions, new_daily)
+            publish_staged(new_transactions, new_count, str(uuid.uuid4()), 'snapshot')
         with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
                               user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
             with conn.cursor() as cur:
                 cur.execute('SELECT category FROM category_metrics')
                 self.assertEqual(cur.fetchall(), [('Books',)])
-        refresh_database(customers, categories, count, transactions, daily)
+        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot')
 
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE'), 'requires disposable test database')
     def test_quality_failure_is_recorded(self):
@@ -81,16 +82,16 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual((status, count), ('failed', 1))
                 self.assertEqual(report['errors']['invalid_amount'], 1)
 
-    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE'), 'requires disposable test database')
+    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
     def test_incremental_updates_late_data_and_reruns(self):
         count, customers, categories, transactions, daily = build_metrics(self.spark, self.sample)
-        refresh_database(customers, categories, count, transactions, daily)
+        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot')
         with tempfile.TemporaryDirectory() as directory:
             batch = Path(directory) / 'batch.csv'
             batch.write_text('transaction_id,customer_id,transaction_date,category,amount\nT001,C001,2025-01-02,Books,35.00\nT999,C004,2024-01-01,Books,10.00\n')
             count, customers, categories, transactions, daily = build_metrics(self.spark, str(batch))
             for _ in range(2):
-                refresh_database(customers, categories, count, transactions, daily, mode='incremental')
+                publish_staged(transactions, count, str(uuid.uuid4()), 'incremental')
         with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
                               user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
             with conn.cursor() as cur:
@@ -98,6 +99,22 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(tuple(cur.fetchone()), (7, 359.50))
                 cur.execute("SELECT amount FROM transactions WHERE transaction_id='T001'")
                 self.assertEqual(cur.fetchone()[0], 35)
+
+    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
+    def test_jdbc_staging_publish_and_rollback(self):
+        count, _, _, transactions, _ = build_metrics(self.spark, self.sample)
+        run_id = str(uuid.uuid4())
+        publish_staged(transactions, count, run_id, 'snapshot')
+        publish_staged(transactions, count, str(uuid.uuid4()), 'incremental')
+        with self.assertRaises(ValueError):
+            publish_staged(transactions, count + 1, str(uuid.uuid4()), 'snapshot')
+        with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                              user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+            with conn.cursor() as cur:
+                cur.execute('SELECT COUNT(*), SUM(amount) FROM transactions')
+                self.assertEqual(tuple(cur.fetchone()), (6, 344.50))
+                cur.execute('SELECT COUNT(*) FROM transaction_staging')
+                self.assertEqual(cur.fetchone()[0], 0)
 
 
 if __name__ == '__main__':
