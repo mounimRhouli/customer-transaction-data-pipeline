@@ -1,6 +1,8 @@
 """Validate a complete transaction snapshot and atomically refresh analytics."""
 import os
 import sys
+import json
+import uuid
 
 if __package__:
     from .validation import validate_csv
@@ -13,7 +15,6 @@ from pyspark.sql import SparkSession, functions as F, types as T
 
 
 def build_metrics(spark, path):
-    import json
     print('Data quality:', json.dumps(validate_csv(path), sort_keys=True), flush=True)
     schema = T.StructType([T.StructField(name, T.StringType(), True) for name in
         ("transaction_id", "customer_id", "transaction_date", "category", "amount")])
@@ -39,13 +40,18 @@ def build_metrics(spark, path):
         F.max("transaction_date").alias("last_transaction_date"))
     categories = cleaned.groupBy("category").agg(
         F.count("*").alias("transaction_count"), F.sum("amount").alias("total_amount"))
-    return count, customers, categories
+    daily = cleaned.groupBy("transaction_date").agg(
+        F.count("*").alias("transaction_count"), F.sum("amount").alias("total_amount"),
+        F.countDistinct("customer_id").alias("unique_customers"))
+    return count, customers, categories, cleaned, daily
 
 
-def refresh_database(customers, categories, expected_count):
-    # Collecting aggregates keeps the example simple; use staging/JDBC for large outputs.
+def refresh_database(customers, categories, expected_count, transactions=None, daily=None, run_id=None):
+    # This local demo collects the snapshot; use distributed staging for large inputs.
     customer_rows = [tuple(row) for row in customers.collect()]
     category_rows = [tuple(row) for row in categories.collect()]
+    transaction_rows = [tuple(row) for row in transactions.collect()] if transactions is not None else None
+    daily_rows = [tuple(row) for row in daily.collect()] if daily is not None else None
     with psycopg2.connect(host=os.environ["PIPELINE_DB_HOST"], dbname=os.environ["PIPELINE_DB_NAME"],
                           user=os.environ["PIPELINE_DB_USER"], password=os.environ["PIPELINE_DB_PASSWORD"]) as connection:
         with connection.cursor() as cursor:
@@ -56,16 +62,46 @@ def refresh_database(customers, categories, expected_count):
             customer_count, category_count = cursor.fetchone()
             if customer_count != expected_count or category_count != expected_count:
                 raise ValueError("Output counts do not reconcile with input")
+            if transaction_rows is not None:
+                cursor.execute("TRUNCATE transactions, daily_metrics")
+                execute_values(cursor, "INSERT INTO transactions (transaction_id, customer_id, transaction_date, category, amount) VALUES %s", transaction_rows)
+                execute_values(cursor, "INSERT INTO daily_metrics (transaction_date, transaction_count, total_amount, unique_customers) VALUES %s", daily_rows)
+                cursor.execute("SELECT (SELECT SUM(amount) FROM transactions), (SELECT SUM(total_amount) FROM customer_metrics), (SELECT SUM(total_amount) FROM category_metrics), (SELECT SUM(total_amount) FROM daily_metrics), (SELECT SUM(transaction_count) FROM daily_metrics)")
+                raw_total, customer_total, category_total, daily_total, daily_count = cursor.fetchone()
+                if not (raw_total == customer_total == category_total == daily_total and daily_count == expected_count):
+                    raise ValueError("Output amounts or daily counts do not reconcile")
+            if run_id:
+                cursor.execute("UPDATE pipeline_runs SET status='success', completed_at=now(), input_count=%s, quality_report=%s::jsonb WHERE run_id=%s", (expected_count, json.dumps({'input_rows': expected_count, 'valid_rows': expected_count, 'invalid_rows': 0, 'errors': {}}), run_id))
+
+
+def record_run(run_id, path):
+    with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO pipeline_runs (run_id, airflow_run_id, status, input_file) VALUES (%s, %s, 'running', %s)", (run_id, os.environ.get('AIRFLOW_CTX_DAG_RUN_ID'), path))
+
+
+def record_failure(run_id, exc):
+    report = getattr(exc, 'report', None)
+    with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE pipeline_runs SET status='failed', completed_at=now(), input_count=%s, quality_report=%s::jsonb, error_message=%s WHERE run_id=%s", (report.get('input_rows') if report else None, json.dumps(report) if report else None, str(exc)[:2000], run_id))
 
 
 def main(path):
-    spark = SparkSession.builder.appName("TransactionAnalytics").master("local[*]").getOrCreate()
+    run_id = str(uuid.uuid4())
+    record_run(run_id, path)
+    spark = None
     try:
-        count, customers, categories = build_metrics(spark, path)
-        refresh_database(customers, categories, count)
-        print(f"Refreshed analytics for {count} transactions")
+        spark = SparkSession.builder.appName("TransactionAnalytics").master("local[2]").config("spark.sql.shuffle.partitions", "8").getOrCreate()
+        count, customers, categories, transactions, daily = build_metrics(spark, path)
+        refresh_database(customers, categories, count, transactions, daily, run_id)
+        print(f"Run {run_id}: refreshed analytics for {count} transactions")
+    except Exception as exc:
+        record_failure(run_id, exc)
+        raise
     finally:
-        spark.stop()
+        if spark:
+            spark.stop()
 
 
 if __name__ == "__main__":
