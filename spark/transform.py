@@ -18,11 +18,11 @@ def build_metrics(spark, path):
     print('Data quality:', json.dumps(validate_csv(path), sort_keys=True), flush=True)
     schema = T.StructType([T.StructField(name, T.StringType(), True) for name in
         ("transaction_id", "customer_id", "transaction_date", "category", "amount")])
-    raw = spark.read.option("header", True).schema(schema).csv(path)
+    raw = spark.read.option("header", True).option("multiLine", True).option("mode", "FAILFAST").schema(schema).csv(path)
     cleaned = raw.select(
         F.trim("transaction_id").alias("transaction_id"),
         F.trim("customer_id").alias("customer_id"),
-        F.to_date(F.col("transaction_date"), "yyyy-MM-dd").alias("transaction_date"),
+        F.to_date(F.trim("transaction_date"), "yyyy-MM-dd").alias("transaction_date"),
         F.trim("category").alias("category"),
         F.col("amount").cast("decimal(18,2)").alias("amount"),
     )
