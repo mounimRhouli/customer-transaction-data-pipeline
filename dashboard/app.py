@@ -1,14 +1,18 @@
 """Small read-only dashboard for a local transaction snapshot."""
 import html
 import os
+import sys
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import psycopg2
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'spark'))
+from settings import database_password
 
 
 def render():
     with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
-                          user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+                          user=os.environ['PIPELINE_DB_USER'], password=database_password()) as conn:
         with conn.cursor() as cur:
             cur.execute('SELECT COUNT(*), COALESCE(SUM(amount),0), COUNT(DISTINCT customer_id) FROM transactions')
             count, total, customers = cur.fetchone()

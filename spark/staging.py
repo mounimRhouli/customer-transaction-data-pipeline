@@ -4,11 +4,15 @@ import os
 
 import psycopg2
 from pyspark.sql import functions as F
+if __package__:
+    from .settings import database_password
+else:
+    from settings import database_password
 
 
 def connection():
     return psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
-                            user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD'])
+                            user=os.environ['PIPELINE_DB_USER'], password=database_password())
 
 
 def clear_stage(run_id):
@@ -29,7 +33,7 @@ def publish_staged(transactions, expected_count, run_id, mode):
         (transactions.withColumn('run_id', F.lit(run_id)).select('run_id', 'transaction_id', 'customer_id', 'transaction_date', 'category', 'amount')
             .write.format('jdbc').option('url', url).option('dbtable', 'transaction_staging')
             .option('driver', 'org.postgresql.Driver').option('user', os.environ['PIPELINE_DB_USER'])
-            .option('password', os.environ['PIPELINE_DB_PASSWORD']).option('batchsize', '1000').mode('append').save())
+            .option('password', database_password()).option('batchsize', '1000').mode('append').save())
         with connection() as conn:
             with conn.cursor() as cur:
                 cur.execute('SELECT pg_advisory_xact_lock(5938261)')

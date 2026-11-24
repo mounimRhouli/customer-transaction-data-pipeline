@@ -5,10 +5,12 @@ x-airflow: &airflow
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
     AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET_KEY}
     PIPELINE_DB_HOST: postgres
     PIPELINE_DB_NAME: analytics
-    PIPELINE_DB_USER: ${POSTGRES_USER}
-    PIPELINE_DB_PASSWORD: ${POSTGRES_PASSWORD}
+    PIPELINE_DB_USER: ${PIPELINE_WRITER_USER}
+    PIPELINE_DB_PASSWORD: ${PIPELINE_WRITER_PASSWORD}
     PIPELINE_LOAD_MODE: ${PIPELINE_LOAD_MODE:-snapshot}
   volumes:
     - ./airflow/dags:/opt/airflow/dags:ro
@@ -48,6 +50,26 @@ services:
     user: '0:0'
     entrypoint: /bin/bash
     command: ['-c', 'mkdir -p /opt/airflow/logs && chown -R ${AIRFLOW_UID:-50000}:0 /opt/airflow/logs && exec /entrypoint airflow version']
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
+  bootstrap:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PIPELINE_WRITER_USER: ${PIPELINE_WRITER_USER}
+      PIPELINE_WRITER_PASSWORD: ${PIPELINE_WRITER_PASSWORD}
+      PIPELINE_READER_USER: ${PIPELINE_READER_USER}
+      PIPELINE_READER_PASSWORD: ${PIPELINE_READER_PASSWORD}
+    volumes:
+      - ./ops/bootstrap.sh:/bootstrap.sh:ro
+      - ./postgres/migrations:/migrations:ro
+    entrypoint: ['/bin/sh', '/bootstrap.sh']
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   airflow-webserver:
     <<: *airflow
@@ -72,13 +94,19 @@ services:
   dashboard:
     <<: *airflow
     command: python /opt/pipeline/dashboard/app.py
+    environment:
+      PIPELINE_DB_HOST: postgres
+      PIPELINE_DB_NAME: analytics
+      PIPELINE_DB_USER: ${PIPELINE_READER_USER}
+      PIPELINE_DB_PASSWORD: ${PIPELINE_READER_PASSWORD}
     ports:
       - '127.0.0.1:8501:8501'
     volumes:
       - ./dashboard:/opt/pipeline/dashboard:ro
+      - ./spark:/opt/pipeline/spark:ro
     depends_on:
-      postgres:
-        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
 
 volumes:
   postgres_data:
