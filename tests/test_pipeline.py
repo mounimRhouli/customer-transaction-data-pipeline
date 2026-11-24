@@ -81,6 +81,24 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual((status, count), ('failed', 1))
                 self.assertEqual(report['errors']['invalid_amount'], 1)
 
+    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE'), 'requires disposable test database')
+    def test_incremental_updates_late_data_and_reruns(self):
+        count, customers, categories, transactions, daily = build_metrics(self.spark, self.sample)
+        refresh_database(customers, categories, count, transactions, daily)
+        with tempfile.TemporaryDirectory() as directory:
+            batch = Path(directory) / 'batch.csv'
+            batch.write_text('transaction_id,customer_id,transaction_date,category,amount\nT001,C001,2025-01-02,Books,35.00\nT999,C004,2024-01-01,Books,10.00\n')
+            count, customers, categories, transactions, daily = build_metrics(self.spark, str(batch))
+            for _ in range(2):
+                refresh_database(customers, categories, count, transactions, daily, mode='incremental')
+        with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                              user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+            with conn.cursor() as cur:
+                cur.execute('SELECT COUNT(*), SUM(amount) FROM transactions')
+                self.assertEqual(tuple(cur.fetchone()), (7, 359.50))
+                cur.execute("SELECT amount FROM transactions WHERE transaction_id='T001'")
+                self.assertEqual(cur.fetchone()[0], 35)
+
 
 if __name__ == '__main__':
     unittest.main()

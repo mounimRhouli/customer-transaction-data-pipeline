@@ -9,6 +9,7 @@ x-airflow: &airflow
     PIPELINE_DB_NAME: analytics
     PIPELINE_DB_USER: ${POSTGRES_USER}
     PIPELINE_DB_PASSWORD: ${POSTGRES_PASSWORD}
+    PIPELINE_LOAD_MODE: ${PIPELINE_LOAD_MODE:-snapshot}
   volumes:
     - ./airflow/dags:/opt/airflow/dags:ro
     - ./spark:/opt/pipeline/spark:ro

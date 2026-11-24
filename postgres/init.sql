@@ -37,6 +37,8 @@ CREATE TABLE pipeline_runs (
     status TEXT NOT NULL CHECK (status IN ('running', 'success', 'failed')),
     input_file TEXT NOT NULL,
     input_sha256 TEXT,
+    load_mode TEXT NOT NULL DEFAULT 'snapshot' CHECK (load_mode IN ('snapshot', 'incremental')),
+    published_count BIGINT,
     input_count BIGINT,
     quality_report JSONB,
     error_message TEXT
