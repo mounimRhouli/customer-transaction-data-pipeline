@@ -1,0 +1,1 @@
+ALTER TABLE pipeline_runs ADD COLUMN IF NOT EXISTS input_sha256 TEXT;

@@ -36,6 +36,7 @@ CREATE TABLE pipeline_runs (
     completed_at TIMESTAMPTZ,
     status TEXT NOT NULL CHECK (status IN ('running', 'success', 'failed')),
     input_file TEXT NOT NULL,
+    input_sha256 TEXT,
     input_count BIGINT,
     quality_report JSONB,
     error_message TEXT

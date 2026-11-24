@@ -6,8 +6,10 @@ import uuid
 
 if __package__:
     from .validation import validate_csv
+    from .snapshot import input_snapshot
 else:
     from validation import validate_csv
+    from snapshot import input_snapshot
 
 import psycopg2
 from psycopg2.extras import execute_values
@@ -87,15 +89,23 @@ def record_failure(run_id, exc):
             cursor.execute("UPDATE pipeline_runs SET status='failed', completed_at=now(), input_count=%s, quality_report=%s::jsonb, error_message=%s WHERE run_id=%s", (report.get('input_rows') if report else None, json.dumps(report) if report else None, str(exc)[:2000], run_id))
 
 
+def record_checksum(run_id, checksum):
+    with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute('UPDATE pipeline_runs SET input_sha256=%s WHERE run_id=%s', (checksum, run_id))
+
+
 def main(path):
     run_id = str(uuid.uuid4())
     record_run(run_id, path)
     spark = None
     try:
-        spark = SparkSession.builder.appName("TransactionAnalytics").master("local[2]").config("spark.sql.shuffle.partitions", "8").getOrCreate()
-        count, customers, categories, transactions, daily = build_metrics(spark, path)
-        refresh_database(customers, categories, count, transactions, daily, run_id)
-        print(f"Run {run_id}: refreshed analytics for {count} transactions")
+        with input_snapshot(path) as (snapshot_path, checksum):
+            record_checksum(run_id, checksum)
+            spark = SparkSession.builder.appName("TransactionAnalytics").master("local[2]").config("spark.sql.shuffle.partitions", "8").getOrCreate()
+            count, customers, categories, transactions, daily = build_metrics(spark, snapshot_path)
+            refresh_database(customers, categories, count, transactions, daily, run_id)
+            print(f"Run {run_id}: refreshed analytics for {count} transactions; SHA-256 {checksum}")
     except Exception as exc:
         record_failure(run_id, exc)
         raise
