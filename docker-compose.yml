@@ -29,7 +29,7 @@ services:
       - '127.0.0.1:5433:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d airflow']
       interval: 10s
@@ -52,7 +52,7 @@ services:
     <<: *airflow
     command: webserver
     ports:
-      - '127.0.0.1:8080:8080'
+      - '127.0.0.1:${AIRFLOW_PORT:-8088}:8080'
     depends_on:
       postgres:
         condition: service_healthy
@@ -67,6 +67,17 @@ services:
         condition: service_healthy
       airflow-init:
         condition: service_completed_successfully
+
+  dashboard:
+    <<: *airflow
+    command: python /opt/pipeline/dashboard/app.py
+    ports:
+      - '127.0.0.1:8501:8501'
+    volumes:
+      - ./dashboard:/opt/pipeline/dashboard:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:
