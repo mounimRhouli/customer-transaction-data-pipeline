@@ -4,7 +4,7 @@ An end-to-end data engineering example that uses Apache Airflow, PySpark, Docker
 
 ## What it does
 
-Airflow runs a daily job that reads a complete CSV snapshot, validates it with PySpark, and refreshes two PostgreSQL tables in one transaction. The input is a small synthetic dataset created for this project; the amounts are illustrative and have no assigned currency.
+Airflow runs a daily job that copies and validates a CSV input, stages it in PostgreSQL with PySpark, and atomically publishes transaction analytics. The input is synthetic; the amounts are illustrative and have no assigned currency.
 
 ```text
 CSV snapshot -> Airflow task -> PySpark validation and aggregation -> PostgreSQL
@@ -12,7 +12,7 @@ CSV snapshot -> Airflow task -> PySpark validation and aggregation -> PostgreSQL
             input / refresh / verify                               dashboard + SQL
 ```
 
-The tables are `transactions` (one row per transaction), `customer_metrics` (one row per customer), `category_metrics` (one row per category), and `daily_metrics` (one row per date). `pipeline_runs` records processing attempts, their status and quality reports. A failed validation or load leaves the previous database snapshot intact. Each successful run replaces the complete output, including removing groups no longer present in the input. The daily schedule reprocesses the full file; it is not an incremental or date-partitioned pipeline.
+The tables are `transactions` (one row per transaction), `customer_metrics` (one row per customer), `category_metrics` (one row per category), and `daily_metrics` (one row per date). `pipeline_runs` records attempts, SHA-256 checksums, load modes, status and quality reports. A failed validation or publish leaves the previous published data intact. In the default snapshot mode, each successful run replaces the complete dataset, including removing IDs no longer present in the input. Incremental mode is also available as described below.
 
 ## Requirements
 
@@ -29,7 +29,7 @@ From the project directory in PowerShell:
 Copy-Item .env.example .env
 ```
 
-Edit `.env` and change both passwords before starting. These settings are for local development. Do not commit `.env` or use this setup as a production deployment.
+Edit `.env` and change every password and both Airflow keys before starting. Follow [deployment and credential guidance](docs/deployment.md), including the notes on existing database volumes and URL-encoded database passwords. These settings are for local development. Do not commit `.env` or use this setup as a production deployment.
 
 ```powershell
 docker compose up -d --build
@@ -50,7 +50,7 @@ The default input contains 1,200 deterministic synthetic transactions across 202
 
 With the checked-in dataset, the expected snapshot contains 1,200 transactions, 150 customers and a total amount of 184,336.65.
 
-After a successful run, open the read-only dashboard at http://localhost:8501. It displays snapshot totals, category amounts, and recent daily metrics. Amounts in the sample have no assigned currency.
+After a successful run, open the read-only dashboard at http://localhost:8501. It displays totals, daily trends, category amounts, latest run status and data quality. Amounts in the sample have no assigned currency.
 
 ![Dashboard showing the synthetic transaction snapshot](screenshots/dashboard.png)
 
@@ -58,15 +58,22 @@ To stop the services without deleting data, run `docker compose down`. The comma
 
 ## Input contract and quality rules
 
-The CSV columns must appear in this order: `transaction_id,customer_id,transaction_date,category,amount`. IDs and categories must be nonempty; transaction IDs must be unique; dates must use `yyyy-MM-dd`; amounts must be nonnegative decimal numbers with at most 16 integer and two fractional digits. Empty inputs, incorrect headers, malformed records or invalid rows fail the task rather than silently publishing incomplete results. A JSON quality report records counts of input, valid and invalid rows and violations; one row may have multiple violations. Run history stores reports for successful and validation-failed runs. Counts and amounts are reconciled before the database transaction commits.
+The CSV columns must appear in this order: `transaction_id,customer_id,transaction_date,category,amount`. IDs and categories must be nonempty; transaction IDs must be unique; dates must use `yyyy-MM-dd`; amounts must be nonnegative decimal numbers with at most 16 integer and two fractional digits. Empty inputs, incorrect headers, malformed records or invalid rows fail the task rather than silently publishing incomplete results. A JSON quality report records counts of input, valid and invalid rows and violations; one row may have multiple violations. Run history stores reports for successful and validation-failed runs. Counts and amounts are reconciled before the database transaction commits. Each run validates and processes the same private input copy and records its SHA-256 checksum. Producers should publish completed files by atomic rename: copying a file while it is actively being written can still capture incomplete content.
 
 To use another dataset, transform it to this contract or adapt the schema and rules in `spark/transform.py`. Ensure you have permission to use and distribute the data.
 
 ## Design limits
 
-Spark runs locally inside the Airflow task; this is not a Spark cluster. Transactions and aggregates are collected to the driver before loading PostgreSQL, making this suitable for small demonstrations rather than large datasets. Production extensions include distributed staging writes, incremental processing, monitoring, secrets management, and secure Airflow configuration. Keep the input file unchanged while a run is processing it. Interrupted processes can leave a run marked `running`; investigate those records operationally.
+Spark runs locally inside the Airflow task; this Compose setup is not a Spark cluster. Spark writes transaction partitions to JDBC staging without collecting the dataset to the driver, then PostgreSQL publishes and recalculates the aggregates in one transaction. The Python CSV validator tracks IDs in memory, and aggregate tables are rebuilt from all transactions on each run, so this is not a fully scalable production design. Interrupted processes may leave a run marked `running` or staging rows behind; investigate before cleaning them up.
 
-For incremental processing, a future implementation would need stable transaction IDs, a watermark or change feed, handling for updates and late records, and idempotent merges. For large inputs, Spark can write partitions to staging tables via JDBC and a database transaction can validate and publish the staging data. These approaches are deliberately not implemented by this snapshot demo.
+## Loading modes
+
+Set `PIPELINE_LOAD_MODE` in `.env` before starting the services:
+
+- `snapshot` (default): the CSV is the complete current dataset; missing transaction IDs are removed.
+- `incremental`: the CSV is a batch of new or changed transactions. IDs are upserted, other transactions remain, late-dated transactions are accepted, and repeating the same batch is idempotent. For a changed ID, **the last successfully published batch wins**, regardless of transaction date. This mode has no source watermark, version ordering, deletion feed, or automatic discovery of new files. Supply only the intended batch, and avoid replaying an older correction after a newer one.
+
+Both modes require unique transaction IDs within each input. An advisory transaction lock serializes publication, while per-run staging separates concurrent writes. Per-partition JDBC retries can produce duplicate identical staged rows; publication deduplicates them and rejects conflicting values. A database outage or process kill can leave staging rows requiring operational cleanup.
 
 ## Metrics
 
@@ -76,7 +83,7 @@ For incremental processing, a future implementation would need stable transactio
 | `customer_metrics` | One customer in the current snapshot | Count and sum of transactions; maximum transaction date |
 | `category_metrics` | One category in the current snapshot | Count and sum of transactions |
 | `daily_metrics` | One transaction date in the current snapshot | Count and sum of transactions; distinct customers |
-| `pipeline_runs` | One processing attempt | Start/end times, status, input count, report, error and Airflow run ID |
+| `pipeline_runs` | One processing attempt | Start/end, status, mode, input checksum, counts, report, error and Airflow run ID |
 
 Category names are trimmed but case-sensitive. Amounts are synthetic decimal values; no currency or refund semantics are implied.
 
@@ -94,19 +101,13 @@ Category names are trimmed but case-sensitive. Amounts are synthetic decimal val
 
 ## Tests and existing database migration
 
-The CI workflow provisions a disposable PostgreSQL database and runs the validation and integration tests. To test locally in a Python environment with Java 17, PySpark 3.5.0 and psycopg2 installed, run `python -m unittest discover -s tests -v`. Database integration tests are skipped unless `PIPELINE_TEST_DATABASE` is set and `PIPELINE_DB_HOST`, `PIPELINE_DB_NAME`, `PIPELINE_DB_USER` and `PIPELINE_DB_PASSWORD` point to a **disposable** initialized database; the tests replace its analytics tables.
+The CI workflow provisions a disposable PostgreSQL database and runs the validation and integration tests. To test locally in a Python environment with Java 17, PySpark 3.5.0 and psycopg2 installed, run `python -m unittest discover -s tests -v`. Database integration tests require `PIPELINE_TEST_DATABASE` and connection variables pointing to a **disposable** initialized database; the tests replace its analytics tables. JDBC integration tests also require `PIPELINE_TEST_JDBC` and the PostgreSQL JDBC driver on Spark's classpath. See the workflow for the exact setup.
 
-If upgrading an existing database created before the transaction, daily metrics and run tables were added, apply the migration without deleting its volume:
-
-```powershell
-docker compose exec postgres psql -U pipeline -d analytics -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/migrations/001_snapshot_tables.sql
-```
-
-Change `pipeline` to the configured PostgreSQL user. For a fresh database, the normal initialization creates these tables.
+The bootstrap service applies numbered additive migrations to existing analytics databases and records them in `schema_migrations`; it does not delete the volume. Read [deployment and credential guidance](docs/deployment.md) before changing passwords or encryption keys on an existing installation.
 
 ## Troubleshooting
 
 - **A port is in use:** change `AIRFLOW_PORT` for Airflow, or adjust the PostgreSQL/dashboard host bindings in Compose.
 - **DAG missing or failing:** check `docker compose logs airflow-scheduler` and the task log in the Airflow UI. Verify that the CSV header and values match the input contract.
-- **Database tables missing:** for an existing volume, apply the migration above. PostgreSQL initialization scripts only run on first creation of the volume.
+- **Database tables missing:** inspect `docker compose logs bootstrap`. PostgreSQL initialization scripts run only on first creation, while the bootstrap service applies tracked migrations to existing databases.
 - **Image build fails:** check network access to Docker Hub and PyPI, then retry `docker compose up -d --build`.

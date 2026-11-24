@@ -1,5 +1,9 @@
 #!/bin/sh
 set -eu
+if [ "$PIPELINE_WRITER_USER" = "$PIPELINE_READER_USER" ]; then
+  echo 'Writer and reader must use different database roles' >&2
+  exit 1
+fi
 export PGPASSWORD="$POSTGRES_PASSWORD"
 PSQL="psql -h postgres -U $POSTGRES_USER -d analytics -v ON_ERROR_STOP=1"
 $PSQL -c 'CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())'
