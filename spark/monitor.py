@@ -1,0 +1,33 @@
+"""Read-only run monitoring; exit nonzero for failures or stale runs."""
+import json
+import os
+from datetime import datetime, timezone
+
+import psycopg2
+
+
+def assess_runs(runs, now, stale_minutes):
+    stale = [run['run_id'] for run in runs if run['status'] == 'running'
+             and (now - run['started_at']).total_seconds() >= stale_minutes * 60]
+    latest = runs[0] if runs else None
+    healthy = bool(latest) and latest['status'] != 'failed' and not stale
+    return {'healthy': healthy, 'latest_status': latest['status'] if latest else 'no_runs',
+            'stale_run_ids': stale}
+
+
+def main():
+    threshold = int(os.getenv('PIPELINE_STALE_MINUTES', '60'))
+    if threshold < 1:
+        raise ValueError('PIPELINE_STALE_MINUTES must be positive')
+    with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                          user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT run_id, status, started_at FROM pipeline_runs WHERE status = 'running' OR run_id = (SELECT run_id FROM pipeline_runs ORDER BY started_at DESC, run_id DESC LIMIT 1) ORDER BY started_at DESC, run_id DESC")
+            runs = [dict(zip(('run_id', 'status', 'started_at'), row)) for row in cur.fetchall()]
+    result = assess_runs(runs, datetime.now(timezone.utc), threshold)
+    print(json.dumps(result))
+    return 0 if result['healthy'] else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
