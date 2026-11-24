@@ -2,11 +2,13 @@
 import os
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 import psycopg2
 from pyspark.sql import SparkSession
-from spark.transform import build_metrics, refresh_database
+from spark.transform import build_metrics, refresh_database, record_run, record_failure
+from spark.validation import ValidationError, validate_csv
 
 
 class PipelineTests(unittest.TestCase):
@@ -46,6 +48,38 @@ class PipelineTests(unittest.TestCase):
             with conn.cursor() as cur:
                 cur.execute('SELECT COUNT(*), SUM(transaction_count), SUM(total_amount) FROM customer_metrics')
                 self.assertEqual(tuple(cur.fetchone()), (3, 6, 344.50))
+        with tempfile.TemporaryDirectory() as directory:
+            subset = Path(directory) / 'subset.csv'
+            subset.write_text('transaction_id,customer_id,transaction_date,category,amount\nT1,C1,2025-01-01,Books,1.00\n')
+            new_count, new_customers, new_categories, new_transactions, new_daily = build_metrics(self.spark, str(subset))
+            refresh_database(new_customers, new_categories, new_count, new_transactions, new_daily)
+        with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                              user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+            with conn.cursor() as cur:
+                cur.execute('SELECT category FROM category_metrics')
+                self.assertEqual(cur.fetchall(), [('Books',)])
+        refresh_database(customers, categories, count, transactions, daily)
+
+    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE'), 'requires disposable test database')
+    def test_quality_failure_is_recorded(self):
+        run_id = str(uuid.uuid4())
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'invalid.csv'
+            path.write_text('transaction_id,customer_id,transaction_date,category,amount\nT1,C1,2025-01-01,Books,-1\n')
+            record_run(run_id, str(path))
+            try:
+                validate_csv(path)
+            except ValidationError as exc:
+                record_failure(run_id, exc)
+            else:
+                self.fail('Expected invalid transaction to be rejected')
+        with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                              user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+            with conn.cursor() as cur:
+                cur.execute('SELECT status, input_count, quality_report FROM pipeline_runs WHERE run_id=%s', (run_id,))
+                status, count, report = cur.fetchone()
+                self.assertEqual((status, count), ('failed', 1))
+                self.assertEqual(report['errors']['invalid_amount'], 1)
 
 
 if __name__ == '__main__':
