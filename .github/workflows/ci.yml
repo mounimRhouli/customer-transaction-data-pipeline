@@ -1,0 +1,41 @@
+name: Validate pipeline
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pipeline
+          POSTGRES_PASSWORD: pipeline
+          POSTGRES_DB: airflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pipeline -d airflow"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+    env:
+      PIPELINE_DB_HOST: localhost
+      PIPELINE_DB_NAME: analytics
+      PIPELINE_DB_USER: pipeline
+      PIPELINE_DB_PASSWORD: pipeline
+      PIPELINE_TEST_DATABASE: '1'
+      PGPASSWORD: pipeline
+      SPARK_LOCAL_IP: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: pip install pyspark==3.5.0 psycopg2-binary==2.9.9
+      - run: psql -h localhost -U pipeline -d airflow -v ON_ERROR_STOP=1 -f postgres/init.sql
+      - run: python -m compileall -q spark airflow/dags dashboard scripts
+      - run: python -m unittest discover -s tests -v
+      - run: docker compose --env-file .env.example config --quiet
