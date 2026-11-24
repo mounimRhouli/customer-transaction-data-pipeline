@@ -51,10 +51,10 @@ def build_metrics(spark, path):
     return count, customers, categories, cleaned, daily
 
 
-def record_run(run_id, path):
+def record_run(run_id, path, mode='snapshot'):
     with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=database_password()) as connection:
         with connection.cursor() as cursor:
-            cursor.execute("INSERT INTO pipeline_runs (run_id, airflow_run_id, status, input_file) VALUES (%s, %s, 'running', %s)", (run_id, os.environ.get('AIRFLOW_CTX_DAG_RUN_ID'), path))
+            cursor.execute("INSERT INTO pipeline_runs (run_id, airflow_run_id, status, input_file, load_mode) VALUES (%s, %s, 'running', %s, %s)", (run_id, os.environ.get('AIRFLOW_CTX_DAG_RUN_ID'), path, mode))
 
 
 def record_failure(run_id, exc):
@@ -72,14 +72,17 @@ def record_checksum(run_id, checksum):
 
 def main(path):
     run_id = str(uuid.uuid4())
-    record_run(run_id, path)
+    mode = os.getenv('PIPELINE_LOAD_MODE', 'snapshot')
+    if mode not in ('snapshot', 'incremental'):
+        raise ValueError('PIPELINE_LOAD_MODE must be snapshot or incremental')
+    record_run(run_id, path, mode)
     spark = None
     try:
         with input_snapshot(path) as (snapshot_path, checksum):
             record_checksum(run_id, checksum)
             spark = SparkSession.builder.appName("TransactionAnalytics").master("local[2]").config("spark.sql.shuffle.partitions", "8").getOrCreate()
             count, customers, categories, transactions, daily = build_metrics(spark, snapshot_path)
-            publish_staged(transactions, count, run_id, os.getenv('PIPELINE_LOAD_MODE', 'snapshot'))
+            publish_staged(transactions, count, run_id, mode)
             print(f"Run {run_id}: refreshed analytics for {count} transactions; SHA-256 {checksum}")
     except Exception as exc:
         record_failure(run_id, exc)

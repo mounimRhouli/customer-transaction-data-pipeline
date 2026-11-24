@@ -67,7 +67,7 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'invalid.csv'
             path.write_text('transaction_id,customer_id,transaction_date,category,amount\nT1,C1,2025-01-01,Books,-1\n')
-            record_run(run_id, str(path))
+            record_run(run_id, str(path), 'incremental')
             try:
                 validate_csv(path)
             except ValidationError as exc:
@@ -77,9 +77,10 @@ class PipelineTests(unittest.TestCase):
         with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
                               user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
             with conn.cursor() as cur:
-                cur.execute('SELECT status, input_count, quality_report FROM pipeline_runs WHERE run_id=%s', (run_id,))
-                status, count, report = cur.fetchone()
+                cur.execute('SELECT status, input_count, quality_report, load_mode FROM pipeline_runs WHERE run_id=%s', (run_id,))
+                status, count, report, mode = cur.fetchone()
                 self.assertEqual((status, count), ('failed', 1))
+                self.assertEqual(mode, 'incremental')
                 self.assertEqual(report['errors']['invalid_amount'], 1)
 
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')

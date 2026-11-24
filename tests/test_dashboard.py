@@ -5,6 +5,7 @@ from dashboard.app import status_label, trend_svg
 class DashboardTests(unittest.TestCase):
     def test_failure_and_stale_status(self):
         self.assertEqual(status_label('failed', 0), 'Latest run failed')
+        self.assertEqual(status_label('failed', 1), 'Latest run failed; stale run detected')
         self.assertEqual(status_label('success', 1), 'Attention: stale run detected')
         self.assertEqual(status_label(None, 0), 'No runs yet')
 

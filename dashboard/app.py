@@ -11,6 +11,8 @@ from settings import database_password
 
 
 def status_label(status, stale_count):
+    if status == 'failed' and stale_count:
+        return 'Latest run failed; stale run detected'
     if stale_count:
         return 'Attention: stale run detected'
     return {'success': 'Latest run succeeded', 'failed': 'Latest run failed',
