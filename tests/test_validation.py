@@ -1,0 +1,42 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from spark.validation import ValidationError, validate_csv
+
+HEADER = 'transaction_id,customer_id,transaction_date,category,amount\n'
+
+
+class ValidationTests(unittest.TestCase):
+    def validate(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'input.csv'
+            path.write_text(text, encoding='utf-8')
+            return validate_csv(path)
+
+    def test_valid_file(self):
+        report = self.validate(HEADER + 'T1,C1,2025-01-01,Books,1.00\n')
+        self.assertEqual((report['input_rows'], report['valid_rows']), (1, 1))
+
+    def test_reports_multiple_row_errors(self):
+        with self.assertRaises(ValidationError) as failure:
+            self.validate(HEADER + 'T1,,2025-02-30,Books,-1\nT1,C1,2025-01-01,Books,1.234\n')
+        report = failure.exception.report
+        self.assertEqual(report['invalid_rows'], 2)
+        self.assertEqual(report['errors']['invalid_amount'], 2)
+        self.assertEqual(report['errors']['duplicate_transaction_id'], 1)
+        self.assertEqual(report['errors']['invalid_date'], 1)
+
+    def test_reordered_header_rejected(self):
+        with self.assertRaises(ValidationError) as failure:
+            self.validate('customer_id,transaction_id,transaction_date,category,amount\nC1,T1,2025-01-01,Books,1\n')
+        self.assertIn('invalid_header', failure.exception.report['errors'])
+
+    def test_malformed_record_and_empty_input(self):
+        for text in (HEADER, HEADER + 'T1,C1,2025-01-01,Books\n'):
+            with self.subTest(text=text), self.assertRaises(ValidationError):
+                self.validate(text)
+
+
+if __name__ == '__main__':
+    unittest.main()

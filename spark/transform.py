@@ -2,12 +2,19 @@
 import os
 import sys
 
+if __package__:
+    from .validation import validate_csv
+else:
+    from validation import validate_csv
+
 import psycopg2
 from psycopg2.extras import execute_values
 from pyspark.sql import SparkSession, functions as F, types as T
 
 
 def build_metrics(spark, path):
+    import json
+    print('Data quality:', json.dumps(validate_csv(path), sort_keys=True), flush=True)
     schema = T.StructType([T.StructField(name, T.StringType(), True) for name in
         ("transaction_id", "customer_id", "transaction_date", "category", "amount")])
     raw = spark.read.option("header", True).schema(schema).csv(path)
