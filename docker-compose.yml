@@ -16,6 +16,7 @@ x-airflow: &airflow
   volumes:
     - ./airflow/dags:/opt/airflow/dags:ro
     - ./spark:/opt/pipeline/spark:ro
+    - ./ops:/opt/pipeline/ops:ro
     - ./data:/opt/pipeline/data:ro
     - ./quarantine:/opt/pipeline/quarantine
     - airflow_logs:/opt/airflow/logs
