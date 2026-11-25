@@ -22,6 +22,6 @@ SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'writer', :'writer_passwo
 SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'reader', :'reader_password') \gexec
 SELECT format('GRANT CONNECT ON DATABASE analytics TO %I, %I', :'writer', :'reader') \gexec
 SELECT format('GRANT USAGE ON SCHEMA public TO %I, %I', :'writer', :'reader') \gexec
-SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON transactions, customer_metrics, category_metrics, daily_metrics, pipeline_runs, transaction_staging TO %I', :'writer') \gexec
+SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON transactions, transaction_versions, customer_metrics, category_metrics, daily_metrics, pipeline_runs, transaction_staging TO %I', :'writer') \gexec
 SELECT format('GRANT SELECT ON transactions, customer_metrics, category_metrics, daily_metrics, pipeline_runs TO %I', :'reader') \gexec
 SQL

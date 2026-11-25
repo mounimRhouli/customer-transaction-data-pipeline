@@ -21,10 +21,13 @@ import psycopg2
 from pyspark.sql import SparkSession, functions as F, types as T
 
 
-def build_metrics(spark, path, reject_callback=None):
-    print('Data quality:', json.dumps(validate_csv(path, reject_callback), sort_keys=True), flush=True)
+def build_metrics(spark, path, reject_callback=None, mode='snapshot'):
+    print('Data quality:', json.dumps(validate_csv(path, reject_callback, mode), sort_keys=True), flush=True)
+    names = ["transaction_id", "customer_id", "transaction_date", "category", "amount"]
+    if mode == 'incremental':
+        names += ['version', 'operation']
     schema = T.StructType([T.StructField(name, T.StringType(), True) for name in
-        ("transaction_id", "customer_id", "transaction_date", "category", "amount")])
+        names])
     raw = spark.read.option("header", True).option("multiLine", True).option("mode", "FAILFAST").schema(schema).csv(path)
     cleaned = raw.select(
         F.trim("transaction_id").alias("transaction_id"),
@@ -32,22 +35,26 @@ def build_metrics(spark, path, reject_callback=None):
         F.to_date(F.trim("transaction_date"), "yyyy-MM-dd").alias("transaction_date"),
         F.trim("category").alias("category"),
         F.col("amount").cast("decimal(18,2)").alias("amount"),
+        (F.col('version').cast('long') if mode == 'incremental' else F.lit(0).cast('long')).alias('version'),
+        (F.upper(F.trim('operation')) if mode == 'incremental' else F.lit('UPSERT')).alias('operation'),
     )
     invalid = (F.col("transaction_id").isNull() | (F.col("transaction_id") == "") |
-        F.col("customer_id").isNull() | (F.col("customer_id") == "") |
+        F.col('version').isNull() | F.col('operation').isNull() |
+        ((F.col('operation') == 'UPSERT') & (F.col("customer_id").isNull() | (F.col("customer_id") == "") |
         F.col("category").isNull() | (F.col("category") == "") |
-        F.col("transaction_date").isNull() | F.col("amount").isNull() | (F.col("amount") < 0))
+        F.col("transaction_date").isNull() | F.col("amount").isNull() | (F.col("amount") < 0))))
     count = cleaned.count()
     if count == 0 or cleaned.filter(invalid).limit(1).count():
         raise ValueError("Input is empty or contains invalid transactions")
     if cleaned.groupBy("transaction_id").count().filter(F.col("count") > 1).limit(1).count():
         raise ValueError("Duplicate transaction IDs found")
-    customers = cleaned.groupBy("customer_id").agg(
+    active = cleaned.filter(F.col('operation') == 'UPSERT')
+    customers = active.groupBy("customer_id").agg(
         F.count("*").alias("transaction_count"), F.sum("amount").alias("total_amount"),
         F.max("transaction_date").alias("last_transaction_date"))
-    categories = cleaned.groupBy("category").agg(
+    categories = active.groupBy("category").agg(
         F.count("*").alias("transaction_count"), F.sum("amount").alias("total_amount"))
-    daily = cleaned.groupBy("transaction_date").agg(
+    daily = active.groupBy("transaction_date").agg(
         F.count("*").alias("transaction_count"), F.sum("amount").alias("total_amount"),
         F.countDistinct("customer_id").alias("unique_customers"))
     return count, customers, categories, cleaned, daily
@@ -84,7 +91,7 @@ def main(path):
             record_checksum(run_id, checksum)
             spark = SparkSession.builder.appName("TransactionAnalytics").master("local[2]").config("spark.sql.shuffle.partitions", "8").getOrCreate()
             with QuarantineWriter(os.getenv('PIPELINE_QUARANTINE_DIR', '/opt/pipeline/quarantine'), run_id) as quarantine:
-                count, customers, categories, transactions, daily = build_metrics(spark, snapshot_path, quarantine.write)
+                count, customers, categories, transactions, daily = build_metrics(spark, snapshot_path, quarantine.write, mode)
             publish_staged(transactions, count, run_id, mode)
             print(f"Run {run_id}: refreshed analytics for {count} transactions; SHA-256 {checksum}")
     except Exception as exc:

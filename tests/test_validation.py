@@ -8,11 +8,11 @@ HEADER = 'transaction_id,customer_id,transaction_date,category,amount\n'
 
 
 class ValidationTests(unittest.TestCase):
-    def validate(self, text):
+    def validate(self, text, mode='snapshot'):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'input.csv'
             path.write_text(text, encoding='utf-8')
-            return validate_csv(path)
+            return validate_csv(path, mode=mode)
 
     def test_valid_file(self):
         report = self.validate(HEADER + 'T1,C1,2025-01-01,Books,1.00\n')
@@ -48,6 +48,14 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises(ValidationError) as failure:
             self.validate(HEADER + 'T1,C1,2025-01-01,"Book\nCategory",-1\nT2,C2,2025-01-01,Books,-2\n')
         self.assertEqual(failure.exception.report['examples']['invalid_amount'], [2, 4])
+
+    def test_versioned_incremental_contract(self):
+        header = 'transaction_id,customer_id,transaction_date,category,amount,version,operation\n'
+        self.assertEqual(self.validate(header + 'T1,,,,,3,DELETE\n', 'incremental')['valid_rows'], 1)
+        with self.assertRaises(ValidationError) as failure:
+            self.validate(header + 'T1,C1,,,,0,DELETE\n', 'incremental')
+        self.assertIn('invalid_version', failure.exception.report['errors'])
+        self.assertIn('delete_payload_not_empty', failure.exception.report['errors'])
 
     def test_malformed_record_and_empty_input(self):
         for text in (HEADER, HEADER + 'T1,C1,2025-01-01,Books\n'):

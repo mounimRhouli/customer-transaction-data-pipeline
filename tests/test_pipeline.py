@@ -90,8 +90,8 @@ class PipelineTests(unittest.TestCase):
         publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot')
         with tempfile.TemporaryDirectory() as directory:
             batch = Path(directory) / 'batch.csv'
-            batch.write_text('transaction_id,customer_id,transaction_date,category,amount\nT001,C001,2025-01-02,Books,35.00\nT999,C004,2024-01-01,Books,10.00\n')
-            count, customers, categories, transactions, daily = build_metrics(self.spark, str(batch))
+            batch.write_text('transaction_id,customer_id,transaction_date,category,amount,version,operation\nT001,C001,2025-01-02,Books,35.00,2,UPSERT\nT999,C004,2024-01-01,Books,10.00,1,UPSERT\n')
+            count, customers, categories, transactions, daily = build_metrics(self.spark, str(batch), mode='incremental')
             for _ in range(2):
                 publish_staged(transactions, count, str(uuid.uuid4()), 'incremental')
         with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
@@ -103,11 +103,64 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(cur.fetchone()[0], 35)
 
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
+    def test_versioned_deletes_stale_replays_and_conflicts(self):
+        count, _, _, snapshot, _ = build_metrics(self.spark, self.sample)
+        publish_staged(snapshot, count, str(uuid.uuid4()), 'snapshot')
+        header = 'transaction_id,customer_id,transaction_date,category,amount,version,operation\n'
+        with tempfile.TemporaryDirectory() as directory:
+            batch = Path(directory) / 'changes.csv'
+            def apply(row):
+                batch.write_text(header + row + '\n')
+                size, _, _, changes, _ = build_metrics(self.spark, str(batch), mode='incremental')
+                publish_staged(changes, size, str(uuid.uuid4()), 'incremental')
+            apply('T001,C001,2025-01-02,Books,35.00,2,UPSERT')
+            apply('T001,C001,2025-01-02,Books,1.00,1,UPSERT')
+            with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                                  user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT amount FROM transactions WHERE transaction_id='T001'")
+                    self.assertEqual(cur.fetchone()[0], 35)
+            apply('T001,,,,,3,DELETE')
+            apply('T001,C001,2025-01-02,Books,35.00,2,UPSERT')
+            apply('T001,,,,,3,DELETE')
+            with self.assertRaisesRegex(ValueError, 'Equal version'):
+                apply('T001,C001,2025-01-02,Books,40.00,3,UPSERT')
+            with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                                  user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT COUNT(*) FROM transactions WHERE transaction_id='T001'")
+                    self.assertEqual(cur.fetchone()[0], 0)
+                    cur.execute("SELECT version, payload->>'operation' FROM transaction_versions WHERE transaction_id='T001'")
+                    self.assertEqual(cur.fetchone(), (3, 'DELETE'))
+            apply('T001,C001,2025-01-02,Books,40.00,4,UPSERT')
+        with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                              user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT amount FROM transactions WHERE transaction_id='T001'")
+                self.assertEqual(cur.fetchone()[0], 40)
+
+    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
+    def test_delete_last_transaction_publishes_empty_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'data.csv'
+            path.write_text('transaction_id,customer_id,transaction_date,category,amount\nT1,C1,2025-01-01,Books,1.00\n')
+            count, _, _, data, _ = build_metrics(self.spark, str(path))
+            publish_staged(data, count, str(uuid.uuid4()), 'snapshot')
+            path.write_text('transaction_id,customer_id,transaction_date,category,amount,version,operation\nT1,,,,,1,DELETE\n')
+            count, _, _, data, _ = build_metrics(self.spark, str(path), mode='incremental')
+            publish_staged(data, count, str(uuid.uuid4()), 'incremental')
+        with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                              user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+            with conn.cursor() as cur:
+                cur.execute('SELECT COUNT(*) FROM transactions')
+                self.assertEqual(cur.fetchone()[0], 0)
+
+    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
     def test_jdbc_staging_publish_and_rollback(self):
         count, _, _, transactions, _ = build_metrics(self.spark, self.sample)
         run_id = str(uuid.uuid4())
         publish_staged(transactions, count, run_id, 'snapshot')
-        publish_staged(transactions, count, str(uuid.uuid4()), 'incremental')
+        publish_staged(transactions.withColumn('version', F.lit(1).cast('long')), count, str(uuid.uuid4()), 'incremental')
         with self.assertRaises(ValueError):
             publish_staged(transactions, count + 1, str(uuid.uuid4()), 'snapshot')
         conflicting = transactions.unionByName(

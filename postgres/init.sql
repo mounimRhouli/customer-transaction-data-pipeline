@@ -32,12 +32,20 @@ CREATE TABLE daily_metrics (
 CREATE TABLE transaction_staging (
     run_id TEXT NOT NULL,
     transaction_id TEXT NOT NULL,
-    customer_id TEXT NOT NULL,
-    transaction_date DATE NOT NULL,
-    category TEXT NOT NULL,
-    amount NUMERIC(18,2) NOT NULL
+    customer_id TEXT,
+    transaction_date DATE,
+    category TEXT,
+    amount NUMERIC(18,2),
+    version BIGINT NOT NULL DEFAULT 0,
+    operation TEXT NOT NULL DEFAULT 'UPSERT'
 );
 CREATE INDEX transaction_staging_run_idx ON transaction_staging (run_id);
+
+CREATE TABLE transaction_versions (
+    transaction_id TEXT PRIMARY KEY,
+    version BIGINT NOT NULL,
+    payload JSONB NOT NULL
+);
 
 CREATE TABLE pipeline_runs (
     run_id TEXT PRIMARY KEY,
