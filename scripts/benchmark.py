@@ -1,0 +1,79 @@
+"""Measure synthetic validation and local Spark transformations without database writes."""
+import argparse
+import json
+import sys
+import tempfile
+import threading
+import time
+import tracemalloc
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pyspark.sql import SparkSession
+from scripts.generate_data import generate
+from spark.transform import build_metrics
+from spark.validation import validate_csv
+
+
+def benchmark(rows, seed):
+    tracemalloc.start()
+    spark = None
+    stop = threading.Event()
+    sampler = None
+    heap_samples = []
+    try:
+        with tempfile.TemporaryDirectory(prefix='pipeline-benchmark-') as directory:
+            path = Path(directory) / 'transactions.csv'
+            started = time.perf_counter()
+            generate(path, rows, seed)
+            generation = time.perf_counter() - started
+            started = time.perf_counter()
+            validate_csv(path)
+            validation = time.perf_counter() - started
+            started = time.perf_counter()
+            spark = SparkSession.builder.master('local[2]').appName('PipelineBenchmark').config('spark.sql.shuffle.partitions', '8').getOrCreate()
+            startup = time.perf_counter() - started
+            def sample_heap():
+                while not stop.wait(0.25):
+                    try:
+                        heap_samples.append(int(spark._jvm.java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed()))
+                    except Exception:
+                        return
+            sampler = threading.Thread(target=sample_heap, daemon=True)
+            sampler.start()
+            started = time.perf_counter()
+            count, customers, categories, _, daily = build_metrics(spark, str(path))
+            outputs = {'customers': customers.count(), 'categories': categories.count(), 'days': daily.count()}
+            transform = time.perf_counter() - started
+            python_peak = tracemalloc.get_traced_memory()[1]
+            return {'created_at_utc': datetime.now(timezone.utc).isoformat(), 'rows': count, 'seed': seed,
+                    'seconds': {'generation': generation, 'python_validation': validation,
+                                'spark_startup': startup, 'spark_validation_and_aggregation': transform},
+                    'memory_bytes': {'python_tracemalloc_peak': python_peak,
+                                     'jvm_heap_sampled_peak': max(heap_samples, default=None)},
+                    'output_groups': outputs,
+                    'scope': 'synthetic local compute only; no JDBC, Airflow or database writes; JVM heap sampled every 0.25 seconds'}
+    finally:
+        stop.set()
+        if sampler:
+            sampler.join(timeout=5)
+        if spark:
+            spark.stop()
+        tracemalloc.stop()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--rows', type=int, default=10000)
+    parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--output', type=Path)
+    args = parser.parse_args()
+    if args.rows < 1:
+        parser.error('--rows must be positive')
+    result = benchmark(args.rows, args.seed)
+    payload = json.dumps(result, indent=2)
+    print(payload)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(payload + '\n', encoding='utf-8')
