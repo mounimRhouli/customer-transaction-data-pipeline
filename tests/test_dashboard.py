@@ -62,3 +62,18 @@ class DashboardTests(unittest.TestCase):
             server.shutdown()
             thread.join()
             server.server_close()
+
+    def test_database_failure_returns_503_without_leaking_error(self):
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch('dashboard.app.render_history', side_effect=RuntimeError('private-database-detail')):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(f'http://127.0.0.1:{server.server_port}/runs', timeout=5)
+            self.assertEqual(error.exception.code, 503)
+            self.assertNotIn(b'private-database-detail', error.exception.read())
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
