@@ -1,5 +1,11 @@
 import unittest
-from dashboard.app import status_label, trend_svg
+from datetime import datetime, timedelta, timezone
+from http.server import HTTPServer
+from threading import Thread
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import urlopen
+from dashboard.app import Handler, history_rows, quality_details, status_label, trend_svg
 
 
 class DashboardTests(unittest.TestCase):
@@ -12,3 +18,35 @@ class DashboardTests(unittest.TestCase):
     def test_trend_empty_and_data(self):
         self.assertIn('No daily data', trend_svg([]))
         self.assertIn('<polyline', trend_svg([('2025-01-01', 1, 20, 1)]))
+
+    def test_quality_details_support_old_reports_and_escape_values(self):
+        self.assertIn('No quality report', quality_details(None))
+        self.assertIn('not recorded', quality_details({'errors': {'bad': 2}}))
+        self.assertIn('&lt;script&gt;', quality_details({'errors': {'<script>': 1}, 'examples': {'<script>': [2]}}))
+
+    def test_history_handles_failed_running_and_empty_runs(self):
+        started = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        report = {'errors': {'invalid_amount': 1}, 'examples': {'invalid_amount': [2]}}
+        runs = [('<id>', 'failed', 'snapshot', started, started + timedelta(seconds=2), 1, None, 'abc', report, '<bad>'),
+                ('other', 'running', 'incremental', started, None, None, None, None, None, None)]
+        page = history_rows(runs)
+        for expected in ('2.0 s', '&lt;id&gt;', '&lt;bad&gt;', 'invalid_amount', 'example lines: 2', 'running'):
+            self.assertIn(expected, page)
+        self.assertIn('No runs recorded', history_rows([]))
+
+    def test_history_http_route_and_unknown_route(self):
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f'http://127.0.0.1:{server.server_port}'
+            with patch('dashboard.app.render_history', return_value='history page'):
+                with urlopen(base + '/runs', timeout=5) as response:
+                    self.assertEqual(response.read(), b'history page')
+            with self.assertRaises(HTTPError) as error:
+                urlopen(base + '/missing', timeout=5)
+            self.assertEqual(error.exception.code, 404)
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()

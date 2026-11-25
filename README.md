@@ -50,7 +50,7 @@ The default input contains 1,200 deterministic synthetic transactions across 202
 
 With the checked-in dataset, the expected snapshot contains 1,200 transactions, 150 customers and a total amount of 184,336.65.
 
-After a successful run, open the read-only dashboard at http://localhost:8501. It displays totals, daily trends, category amounts, latest run status and data quality. Amounts in the sample have no assigned currency.
+After a successful run, open the read-only dashboard at http://localhost:8501. It displays totals, daily trends, category amounts, latest run status and data quality. Select **View run history** for the latest 50 attempts, including their duration, checksum, counts and quality details. Amounts in the sample have no assigned currency.
 
 ![Dashboard showing the synthetic transaction snapshot](screenshots/dashboard.png)
 
@@ -58,7 +58,7 @@ To stop the services without deleting data, run `docker compose down`. The comma
 
 ## Input contract and quality rules
 
-The CSV columns must appear in this order: `transaction_id,customer_id,transaction_date,category,amount`. IDs and categories must be nonempty; transaction IDs must be unique; dates must use `yyyy-MM-dd`; amounts must be nonnegative decimal numbers with at most 16 integer and two fractional digits. Empty inputs, incorrect headers, malformed records or invalid rows fail the task rather than silently publishing incomplete results. A JSON quality report records counts of input, valid and invalid rows and violations; one row may have multiple violations. Run history stores reports for successful and validation-failed runs. Counts and amounts are reconciled before the database transaction commits. Each run validates and processes the same private input copy and records its SHA-256 checksum. Producers should publish completed files by atomic rename: copying a file while it is actively being written can still capture incomplete content.
+The CSV columns must appear in this order: `transaction_id,customer_id,transaction_date,category,amount`. IDs and categories must be nonempty; transaction IDs must be unique; dates must use `yyyy-MM-dd`; amounts must be nonnegative decimal numbers with at most 16 integer and two fractional digits. Empty inputs, incorrect headers, malformed records or invalid rows fail the task rather than silently publishing incomplete results. A JSON quality report records counts of input, valid and invalid rows and violations; one row may have multiple violations. For each violation type, it keeps up to five example physical line numbers, not transaction values. Multiline records use their starting line; CSV parser errors use the line where parsing failed. Run history stores reports for successful and validation-failed runs. Counts and amounts are reconciled before the database transaction commits. Each run validates and processes the same private input copy and records its SHA-256 checksum. Producers should publish completed files by atomic rename: copying a file while it is actively being written can still capture incomplete content.
 
 To use another dataset, transform it to this contract or adapt the schema and rules in `spark/transform.py`. Ensure you have permission to use and distribute the data.
 
