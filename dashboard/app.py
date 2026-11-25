@@ -41,6 +41,13 @@ def compare_runs(runs, threshold=50):
     return f'<p>Transactions: {count_delta:+,}; total amount: {amount_delta:+,.2f} compared with the previous successful run.</p>{warning}'
 
 
+def analytics_tables(monthly, top_customers, categories, total):
+    months = ''.join(f'<tr><td>{html.escape(str(month))}</td><td>{count:,}</td><td>{amount:,.2f}</td></tr>' for month, count, amount in monthly)
+    customers = ''.join(f'<tr><td>{html.escape(str(customer))}</td><td>{count:,}</td><td>{amount:,.2f}</td></tr>' for customer, count, amount in top_customers)
+    shares = ''.join(f'<tr><td>{html.escape(str(category))}</td><td>{(float(amount / total) * 100 if total else 0):.1f}%</td></tr>' for category, _, amount in categories)
+    return f'''<section><h2>Monthly transaction trends</h2><table><thead><tr><th>Month</th><th>Transactions</th><th>Amount</th></tr></thead><tbody>{months or '<tr><td colspan="3">No data.</td></tr>'}</tbody></table></section><section><h2>Top customers</h2><table><thead><tr><th>Customer</th><th>Transactions</th><th>Amount</th></tr></thead><tbody>{customers or '<tr><td colspan="3">No data.</td></tr>'}</tbody></table></section><section><h2>Category share of total amount</h2><table><thead><tr><th>Category</th><th>Share</th></tr></thead><tbody>{shares or '<tr><td colspan="2">No data.</td></tr>'}</tbody></table></section>'''
+
+
 def quality_details(report):
     if not isinstance(report, dict):
         return '<p>No quality report available.</p>'
@@ -98,6 +105,10 @@ def render():
             stale_count = cur.fetchone()[0]
             cur.execute("SELECT published_count, published_total FROM pipeline_runs WHERE status='success' ORDER BY completed_at DESC, run_id DESC LIMIT 2")
             comparison = cur.fetchall()
+            cur.execute("SELECT date_trunc('month', transaction_date)::date AS month, COUNT(*), SUM(amount) FROM transactions GROUP BY 1 ORDER BY 1 DESC LIMIT 12")
+            monthly = cur.fetchall()
+            cur.execute('SELECT customer_id, transaction_count, total_amount FROM customer_metrics ORDER BY total_amount DESC, customer_id LIMIT 10')
+            top_customers = cur.fetchall()
     max_total = max((row[2] for row in categories), default=1) or 1
     bars = ''.join(f'<div class="bar-row"><span>{html.escape(str(category))}</span><div class="track"><div class="fill" style="width:{float(amount/max_total)*100:.1f}%"></div></div><strong>{amount:,.2f}</strong></div>' for category, _, amount in categories)
     rows = ''.join(f'<tr><td>{day}</td><td>{n}</td><td>{amount:,.2f}</td><td>{unique}</td></tr>' for day, n, amount, unique in daily[:10])
@@ -108,7 +119,7 @@ def render():
     refreshed = html.escape(str(latest[2] or latest[1])) if latest else 'No runs yet'
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Transaction analytics</title><style>
     *{{box-sizing:border-box}} body{{margin:0;background:#f3f5f8;color:#14243b;font:15px system-ui,sans-serif}} main{{max-width:1100px;margin:auto;padding:42px 24px}} h1{{margin:5px 0;font-size:32px}} .muted{{color:#63748a}} .eyebrow{{color:#3064b2;text-transform:uppercase;letter-spacing:.12em;font-size:12px;font-weight:700}} .cards{{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:30px 0}} .card,section{{background:white;border-radius:12px;padding:22px;box-shadow:0 2px 12px #14243b0d}} .card b{{display:block;font-size:27px;margin-top:8px}} section{{margin:18px 0}} h2{{font-size:18px;margin:0 0 20px}} .bar-row{{display:grid;grid-template-columns:110px 1fr 110px;gap:12px;align-items:center;margin:14px 0}} .track{{background:#e9eef7;border-radius:6px;height:13px}} .fill{{background:#4079d1;border-radius:6px;height:13px}} .bar-row strong{{text-align:right}} svg{{width:100%;height:170px}} .warning{{color:#a23332}} table{{border-collapse:collapse;width:100%}} td,th{{padding:10px;text-align:left;border-bottom:1px solid #edf0f4}} th{{color:#63748a;font-size:12px}} @media(max-width:600px){{.cards{{grid-template-columns:1fr}} .bar-row{{grid-template-columns:80px 1fr 80px}}}}
-    </style></head><body><main><p class="eyebrow">Customer transaction pipeline</p><h1>Transaction analytics</h1><p class="muted">Latest run · {refreshed}</p><p><a href="/runs">View run history</a></p><section><h2>{html.escape(status)}</h2><p>{detail}</p>{quality_details(report) if latest else ''}<p class="warning">{error}</p></section><div class="cards"><div class="card"><span class="muted">Transactions</span><b>{count:,}</b></div><div class="card"><span class="muted">Total amount</span><b>{total:,.2f}</b></div><div class="card"><span class="muted">Customers</span><b>{customers:,}</b></div></div><section><h2>Change between successful runs</h2>{compare_runs(comparison)}</section><section><h2>Daily amount trend</h2><p class="muted">Latest 30 days with transactions, oldest to newest</p>{trend_svg(daily)}</section><section><h2>Amount by category</h2>{bars or '<p>No data loaded yet.</p>'}</section><section><h2>Recent transaction days</h2><table><thead><tr><th>Date</th><th>Transactions</th><th>Amount</th><th>Customers</th></tr></thead><tbody>{rows}</tbody></table></section></main></body></html>'''
+    </style></head><body><main><p class="eyebrow">Customer transaction pipeline</p><h1>Transaction analytics</h1><p class="muted">Latest run · {refreshed}</p><p><a href="/runs">View run history</a></p><section><h2>{html.escape(status)}</h2><p>{detail}</p>{quality_details(report) if latest else ''}<p class="warning">{error}</p></section><div class="cards"><div class="card"><span class="muted">Transactions</span><b>{count:,}</b></div><div class="card"><span class="muted">Total amount</span><b>{total:,.2f}</b></div><div class="card"><span class="muted">Customers</span><b>{customers:,}</b></div><div class="card"><span class="muted">Average transaction</span><b>{(total / count if count else 0):,.2f}</b></div></div><section><h2>Change between successful runs</h2>{compare_runs(comparison)}</section><section><h2>Daily amount trend</h2><p class="muted">Latest 30 days with transactions, oldest to newest</p>{trend_svg(daily)}</section><section><h2>Amount by category</h2>{bars or '<p>No data loaded yet.</p>'}</section>{analytics_tables(monthly, top_customers, categories, total)}<section><h2>Recent transaction days</h2><table><thead><tr><th>Date</th><th>Transactions</th><th>Amount</th><th>Customers</th></tr></thead><tbody>{rows}</tbody></table></section></main></body></html>'''
 
 
 class Handler(BaseHTTPRequestHandler):

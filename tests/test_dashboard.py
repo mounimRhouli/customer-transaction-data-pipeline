@@ -5,7 +5,7 @@ from threading import Thread
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
-from dashboard.app import Handler, compare_runs, history_rows, quality_details, status_label, trend_svg
+from dashboard.app import Handler, analytics_tables, compare_runs, history_rows, quality_details, status_label, trend_svg
 
 
 class DashboardTests(unittest.TestCase):
@@ -24,6 +24,12 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Large change', compare_runs([(10, 10), (0, 0)]))
         self.assertIn('+2', compare_runs([(12, 120), (10, 100)]))
         self.assertNotIn('Large change', compare_runs([(12, 120), (10, 100)]))
+
+    def test_analytics_escape_customer_names_and_handle_zero_total(self):
+        page = analytics_tables([('2025-01-01', 1, 0)], [('<customer>', 1, 0)], [('Books', 1, 0)], 0)
+        self.assertIn('&lt;customer&gt;', page)
+        self.assertIn('0.0%', page)
+        self.assertIn('Monthly transaction trends', page)
 
     def test_quality_details_support_old_reports_and_escape_values(self):
         self.assertIn('No quality report', quality_details(None))
