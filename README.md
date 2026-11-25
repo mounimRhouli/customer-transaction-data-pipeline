@@ -50,7 +50,7 @@ The default input contains 1,200 deterministic synthetic transactions across 202
 
 With the checked-in dataset, the expected snapshot contains 1,200 transactions, 150 customers and a total amount of 184,336.65.
 
-After a successful run, open the read-only dashboard at http://localhost:8501. It displays totals, daily trends, category amounts, latest run status and data quality. Select **View run history** for the latest 50 attempts, including their duration, checksum, counts and quality details. Amounts in the sample have no assigned currency.
+After a successful run, open the read-only dashboard at http://localhost:8501. It displays totals, daily and monthly trends, top customers, category shares, latest run status and data quality. It compares the latest two successful runs and warns when counts or amounts change by 50% or more. Select **View run history** for the latest 50 attempts, including their duration, checksum, counts and quality details. Amounts in the sample have no assigned currency.
 
 ![Dashboard showing the synthetic transaction snapshot](screenshots/dashboard.png)
 
@@ -58,7 +58,7 @@ To stop the services without deleting data, run `docker compose down`. The comma
 
 ## Input contract and quality rules
 
-The CSV columns must appear in this order: `transaction_id,customer_id,transaction_date,category,amount`. IDs and categories must be nonempty; transaction IDs must be unique; dates must use `yyyy-MM-dd`; amounts must be nonnegative decimal numbers with at most 16 integer and two fractional digits. Empty inputs, incorrect headers, malformed records or invalid rows fail the task rather than silently publishing incomplete results. A JSON quality report records counts of input, valid and invalid rows and violations; one row may have multiple violations. For each violation type, it keeps up to five example physical line numbers, not transaction values. Multiline records use their starting line; CSV parser errors use the line where parsing failed. Run history stores reports for successful and validation-failed runs. Counts and amounts are reconciled before the database transaction commits. Each run validates and processes the same private input copy and records its SHA-256 checksum. Producers should publish completed files by atomic rename: copying a file while it is actively being written can still capture incomplete content.
+Snapshot CSV columns must appear in this order: `transaction_id,customer_id,transaction_date,category,amount`; incremental CSVs add `version,operation`. See the [data dictionary](docs/data-dictionary.md) for the full contract. Empty inputs, incorrect headers, malformed records or invalid rows fail the entire task. Parseable rejected rows and their reasons are written locally to `quarantine/<run_id>.jsonl`; these files can contain sensitive data and are excluded from Git. A JSON quality report records row and violation counts and up to five example physical line numbers per violation type, without transaction values. Multiline records use their starting line; parser errors use the line where parsing failed. Each run validates and processes the same private input copy and records its SHA-256 checksum. Producers should publish completed files by atomic rename: copying a file while it is actively being written can still capture incomplete content.
 
 To use another dataset, transform it to this contract or adapt the schema and rules in `spark/transform.py`. Ensure you have permission to use and distribute the data.
 
@@ -71,9 +71,9 @@ Spark runs locally inside the Airflow task; this Compose setup is not a Spark cl
 Set `PIPELINE_LOAD_MODE` in `.env` before starting the services:
 
 - `snapshot` (default): the CSV is the complete current dataset; missing transaction IDs are removed.
-- `incremental`: the CSV is a batch of new or changed transactions. IDs are upserted, other transactions remain, late-dated transactions are accepted, and repeating the same batch is idempotent. For a changed ID, **the last successfully published batch wins**, regardless of transaction date. This mode has no source watermark, version ordering, deletion feed, or automatic discovery of new files. Supply only the intended batch, and avoid replaying an older correction after a newer one.
+- `incremental`: the CSV must add `version,operation` after the five snapshot columns. A source-assigned positive version controls updates; lower versions are ignored, equal versions must have identical payloads, and higher versions win. `DELETE` removes the active row while preserving a versioned tombstone. A higher version can restore it. There is no automatic file discovery or source watermark.
 
-Both modes require unique transaction IDs within each input. An advisory transaction lock serializes publication, while per-run staging separates concurrent writes. Per-partition JDBC retries can produce duplicate identical staged rows; publication deduplicates them and rejects conflicting values. A database outage or process kill can leave staging rows requiring operational cleanup.
+Both modes require unique transaction IDs within each input. Snapshot mode resets all versions and tombstones, so coordinate snapshots with incremental producers. An advisory transaction lock serializes publication, while per-run staging separates concurrent writes. Per-partition JDBC retries can produce duplicate identical staged rows; publication deduplicates them and rejects conflicting values. A database outage or process kill can leave staging rows requiring operational cleanup. See the [data dictionary](docs/data-dictionary.md) for contracts and examples.
 
 ## Metrics
 
@@ -97,6 +97,8 @@ Category names are trimmed but case-sensitive. Amounts are synthetic decimal val
 - `spark/validation.py`: CSV contract and quality report.
 - `dashboard/app.py`: local read-only analytics dashboard.
 - `scripts/generate_data.py`: reproducible synthetic data generator.
+- `scripts/benchmark.py`: local synthetic performance measurement.
+- `ops/recovery.py`: inspect stale runs and guarded staging cleanup.
 - `tests/`: validation and Spark/PostgreSQL integration checks.
 
 ## Tests and existing database migration
@@ -104,6 +106,18 @@ Category names are trimmed but case-sensitive. Amounts are synthetic decimal val
 The CI workflow provisions a disposable PostgreSQL database and runs the validation and integration tests. To test locally in a Python environment with Java 17, PySpark 3.5.0 and psycopg2 installed, run `python -m unittest discover -s tests -v`. Database integration tests require `PIPELINE_TEST_DATABASE` and connection variables pointing to a **disposable** initialized database; the tests replace its analytics tables. JDBC integration tests also require `PIPELINE_TEST_JDBC` and the PostgreSQL JDBC driver on Spark's classpath. See the workflow for the exact setup.
 
 The bootstrap service applies numbered additive migrations to existing analytics databases and records them in `schema_migrations`; it does not delete the volume. Read [deployment and credential guidance](docs/deployment.md) before changing passwords or encryption keys on an existing installation.
+
+## Recovery and performance
+
+Inspect stale running attempts and staging rows with `docker compose exec airflow-scheduler python /opt/pipeline/ops/recovery.py`. Preview cleanup for a particular old terminal run with `--cleanup RUN_ID`; add `--apply` to delete only that run's staging rows. The default minimum age is 24 hours (`--stale-hours` changes it). Running and unknown runs cannot be cleaned with this tool. Review Airflow and database state before any cleanup; this tool does not change run statuses or remove quarantine files.
+
+To benchmark synthetic local computation without changing a database, run from PowerShell after building the image:
+
+```powershell
+docker compose run --rm --no-deps -v "${PWD}:/workspace" -w /workspace airflow-scheduler python scripts/benchmark.py --rows 10000 --output benchmarks/results/local.json
+```
+
+The report records generation, validation, Spark startup and aggregation times, Python `tracemalloc` peak, and sampled JVM heap. It excludes JDBC, Airflow scheduling, database loading, full process RSS and unsampled memory peaks. Results are machine-specific and the output directory is ignored by Git.
 
 ## Troubleshooting
 
