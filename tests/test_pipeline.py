@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg2
@@ -154,6 +155,30 @@ class PipelineTests(unittest.TestCase):
             with conn.cursor() as cur:
                 cur.execute('SELECT COUNT(*) FROM transactions')
                 self.assertEqual(cur.fetchone()[0], 0)
+
+    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
+    def test_concurrent_versions_preserve_the_newest(self):
+        count, _, _, snapshot, _ = build_metrics(self.spark, self.sample)
+        publish_staged(snapshot, count, str(uuid.uuid4()), 'snapshot')
+        with tempfile.TemporaryDirectory() as directory:
+            frames = []
+            for version, amount in ((1, '10.00'), (2, '20.00')):
+                path = Path(directory) / f'batch-{version}.csv'
+                path.write_text('transaction_id,customer_id,transaction_date,category,amount,version,operation\n' +
+                                f'T001,C001,2025-01-02,Books,{amount},{version},UPSERT\n')
+                size, _, _, changes, _ = build_metrics(self.spark, str(path), mode='incremental')
+                frames.append((size, changes))
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(publish_staged, changes, size, str(uuid.uuid4()), 'incremental') for size, changes in frames]
+                for future in futures:
+                    future.result(timeout=120)
+        with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                              user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT amount, version FROM transactions JOIN transaction_versions USING (transaction_id) WHERE transaction_id='T001'")
+                self.assertEqual(cur.fetchone(), (20, 2))
+                cur.execute('SELECT SUM(total_amount) FROM category_metrics')
+                self.assertEqual(cur.fetchone()[0], 334.50)
 
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
     def test_jdbc_staging_publish_and_rollback(self):
