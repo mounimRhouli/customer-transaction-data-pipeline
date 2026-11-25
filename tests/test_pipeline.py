@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 
 import psycopg2
-from pyspark.sql import SparkSession
+from pyspark.sql import SparkSession, functions as F
 from spark.transform import build_metrics, record_run, record_failure
 from spark.validation import ValidationError, validate_csv
 from spark.staging import publish_staged
@@ -82,6 +82,7 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual((status, count), ('failed', 1))
                 self.assertEqual(mode, 'incremental')
                 self.assertEqual(report['errors']['invalid_amount'], 1)
+                self.assertEqual(report['examples']['invalid_amount'], [2])
 
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
     def test_incremental_updates_late_data_and_reruns(self):
@@ -109,6 +110,11 @@ class PipelineTests(unittest.TestCase):
         publish_staged(transactions, count, str(uuid.uuid4()), 'incremental')
         with self.assertRaises(ValueError):
             publish_staged(transactions, count + 1, str(uuid.uuid4()), 'snapshot')
+        conflicting = transactions.unionByName(
+            transactions.filter(F.col('transaction_id') == 'T001')
+            .withColumn('amount', F.lit('99.00').cast('decimal(18,2)')))
+        with self.assertRaisesRegex(ValueError, 'Conflicting staged values'):
+            publish_staged(conflicting, count, str(uuid.uuid4()), 'snapshot')
         with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
                               user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
             with conn.cursor() as cur:
