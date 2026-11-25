@@ -28,6 +28,19 @@ def trend_svg(daily):
     return f'<svg viewBox="0 0 600 170" role="img" aria-label="Daily transaction amount over the latest available days"><line x1="20" y1="150" x2="580" y2="150" stroke="#dce4ef"/><polyline fill="none" stroke="#4079d1" stroke-width="3" points="{points}"/></svg>'
 
 
+def compare_runs(runs, threshold=50):
+    if len(runs) < 2 or any(value is None for run in runs[:2] for value in run):
+        return '<p>Two successful runs with recorded totals are needed for comparison.</p>'
+    (current_count, current_total), (previous_count, previous_total) = runs[:2]
+    count_delta = current_count - previous_count
+    amount_delta = current_total - previous_total
+    changes = []
+    for current, previous in ((current_count, previous_count), (current_total, previous_total)):
+        changes.append(abs(float((current - previous) / previous * 100)) if previous else (float('inf') if current else 0))
+    warning = '<p class="warning">Large change detected; review the input and load mode.</p>' if max(changes) >= threshold else ''
+    return f'<p>Transactions: {count_delta:+,}; total amount: {amount_delta:+,.2f} compared with the previous successful run.</p>{warning}'
+
+
 def quality_details(report):
     if not isinstance(report, dict):
         return '<p>No quality report available.</p>'
@@ -83,6 +96,8 @@ def render():
             threshold = max(1, int(os.environ.get('PIPELINE_STALE_MINUTES', '60')))
             cur.execute("SELECT COUNT(*) FROM pipeline_runs WHERE status='running' AND started_at < now() - (%s * interval '1 minute')", (threshold,))
             stale_count = cur.fetchone()[0]
+            cur.execute("SELECT published_count, published_total FROM pipeline_runs WHERE status='success' ORDER BY completed_at DESC, run_id DESC LIMIT 2")
+            comparison = cur.fetchall()
     max_total = max((row[2] for row in categories), default=1) or 1
     bars = ''.join(f'<div class="bar-row"><span>{html.escape(str(category))}</span><div class="track"><div class="fill" style="width:{float(amount/max_total)*100:.1f}%"></div></div><strong>{amount:,.2f}</strong></div>' for category, _, amount in categories)
     rows = ''.join(f'<tr><td>{day}</td><td>{n}</td><td>{amount:,.2f}</td><td>{unique}</td></tr>' for day, n, amount, unique in daily[:10])
@@ -93,7 +108,7 @@ def render():
     refreshed = html.escape(str(latest[2] or latest[1])) if latest else 'No runs yet'
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Transaction analytics</title><style>
     *{{box-sizing:border-box}} body{{margin:0;background:#f3f5f8;color:#14243b;font:15px system-ui,sans-serif}} main{{max-width:1100px;margin:auto;padding:42px 24px}} h1{{margin:5px 0;font-size:32px}} .muted{{color:#63748a}} .eyebrow{{color:#3064b2;text-transform:uppercase;letter-spacing:.12em;font-size:12px;font-weight:700}} .cards{{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:30px 0}} .card,section{{background:white;border-radius:12px;padding:22px;box-shadow:0 2px 12px #14243b0d}} .card b{{display:block;font-size:27px;margin-top:8px}} section{{margin:18px 0}} h2{{font-size:18px;margin:0 0 20px}} .bar-row{{display:grid;grid-template-columns:110px 1fr 110px;gap:12px;align-items:center;margin:14px 0}} .track{{background:#e9eef7;border-radius:6px;height:13px}} .fill{{background:#4079d1;border-radius:6px;height:13px}} .bar-row strong{{text-align:right}} svg{{width:100%;height:170px}} .warning{{color:#a23332}} table{{border-collapse:collapse;width:100%}} td,th{{padding:10px;text-align:left;border-bottom:1px solid #edf0f4}} th{{color:#63748a;font-size:12px}} @media(max-width:600px){{.cards{{grid-template-columns:1fr}} .bar-row{{grid-template-columns:80px 1fr 80px}}}}
-    </style></head><body><main><p class="eyebrow">Customer transaction pipeline</p><h1>Transaction analytics</h1><p class="muted">Latest run · {refreshed}</p><p><a href="/runs">View run history</a></p><section><h2>{html.escape(status)}</h2><p>{detail}</p>{quality_details(report) if latest else ''}<p class="warning">{error}</p></section><div class="cards"><div class="card"><span class="muted">Transactions</span><b>{count:,}</b></div><div class="card"><span class="muted">Total amount</span><b>{total:,.2f}</b></div><div class="card"><span class="muted">Customers</span><b>{customers:,}</b></div></div><section><h2>Daily amount trend</h2><p class="muted">Latest 30 days with transactions, oldest to newest</p>{trend_svg(daily)}</section><section><h2>Amount by category</h2>{bars or '<p>No data loaded yet.</p>'}</section><section><h2>Recent transaction days</h2><table><thead><tr><th>Date</th><th>Transactions</th><th>Amount</th><th>Customers</th></tr></thead><tbody>{rows}</tbody></table></section></main></body></html>'''
+    </style></head><body><main><p class="eyebrow">Customer transaction pipeline</p><h1>Transaction analytics</h1><p class="muted">Latest run · {refreshed}</p><p><a href="/runs">View run history</a></p><section><h2>{html.escape(status)}</h2><p>{detail}</p>{quality_details(report) if latest else ''}<p class="warning">{error}</p></section><div class="cards"><div class="card"><span class="muted">Transactions</span><b>{count:,}</b></div><div class="card"><span class="muted">Total amount</span><b>{total:,.2f}</b></div><div class="card"><span class="muted">Customers</span><b>{customers:,}</b></div></div><section><h2>Change between successful runs</h2>{compare_runs(comparison)}</section><section><h2>Daily amount trend</h2><p class="muted">Latest 30 days with transactions, oldest to newest</p>{trend_svg(daily)}</section><section><h2>Amount by category</h2>{bars or '<p>No data loaded yet.</p>'}</section><section><h2>Recent transaction days</h2><table><thead><tr><th>Date</th><th>Transactions</th><th>Amount</th><th>Customers</th></tr></thead><tbody>{rows}</tbody></table></section></main></body></html>'''
 
 
 class Handler(BaseHTTPRequestHandler):

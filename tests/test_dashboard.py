@@ -5,7 +5,7 @@ from threading import Thread
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
-from dashboard.app import Handler, history_rows, quality_details, status_label, trend_svg
+from dashboard.app import Handler, compare_runs, history_rows, quality_details, status_label, trend_svg
 
 
 class DashboardTests(unittest.TestCase):
@@ -18,6 +18,12 @@ class DashboardTests(unittest.TestCase):
     def test_trend_empty_and_data(self):
         self.assertIn('No daily data', trend_svg([]))
         self.assertIn('<polyline', trend_svg([('2025-01-01', 1, 20, 1)]))
+
+    def test_comparison_handles_missing_zero_and_large_changes(self):
+        self.assertIn('Two successful runs', compare_runs([(10, None)]))
+        self.assertIn('Large change', compare_runs([(10, 10), (0, 0)]))
+        self.assertIn('+2', compare_runs([(12, 120), (10, 100)]))
+        self.assertNotIn('Large change', compare_runs([(12, 120), (10, 100)]))
 
     def test_quality_details_support_old_reports_and_escape_values(self):
         self.assertIn('No quality report', quality_details(None))

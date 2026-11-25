@@ -49,6 +49,7 @@ CREATE TABLE pipeline_runs (
     input_sha256 TEXT,
     load_mode TEXT NOT NULL DEFAULT 'snapshot' CHECK (load_mode IN ('snapshot', 'incremental')),
     published_count BIGINT,
+    published_total NUMERIC(18,2),
     input_count BIGINT,
     quality_report JSONB,
     error_message TEXT

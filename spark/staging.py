@@ -59,7 +59,7 @@ def publish_staged(transactions, expected_count, run_id, mode):
                 if not (total == customer_total == category_total == daily_total and daily_count == published):
                     raise ValueError('Published totals do not reconcile')
                 report = json.dumps({'input_rows': expected_count, 'valid_rows': expected_count, 'invalid_rows': 0, 'errors': {}, 'examples': {}})
-                cur.execute("UPDATE pipeline_runs SET status='success', completed_at=now(), input_count=%s, published_count=%s, load_mode=%s, quality_report=%s::jsonb WHERE run_id=%s", (expected_count, published, mode, report, run_id))
+                cur.execute("UPDATE pipeline_runs SET status='success', completed_at=now(), input_count=%s, published_count=%s, published_total=%s, load_mode=%s, quality_report=%s::jsonb WHERE run_id=%s", (expected_count, published, total, mode, report, run_id))
                 cur.execute('DELETE FROM transaction_staging WHERE run_id=%s', (run_id,))
     except Exception:
         try:
