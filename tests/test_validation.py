@@ -26,11 +26,28 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(report['errors']['invalid_amount'], 2)
         self.assertEqual(report['errors']['duplicate_transaction_id'], 1)
         self.assertEqual(report['errors']['invalid_date'], 1)
+        self.assertEqual(report['examples']['invalid_amount'], [2, 3])
+        self.assertEqual(report['examples']['duplicate_transaction_id'], [3])
 
     def test_reordered_header_rejected(self):
         with self.assertRaises(ValidationError) as failure:
             self.validate('customer_id,transaction_id,transaction_date,category,amount\nC1,T1,2025-01-01,Books,1\n')
         self.assertIn('invalid_header', failure.exception.report['errors'])
+        self.assertNotIn('empty_input', failure.exception.report['errors'])
+
+    def test_examples_are_bounded_and_do_not_include_values(self):
+        rows = ''.join(f'T{i},private-customer,2025-01-01,Books,-1\n' for i in range(10))
+        with self.assertRaises(ValidationError) as failure:
+            self.validate(HEADER + rows)
+        report = failure.exception.report
+        self.assertEqual(report['errors']['invalid_amount'], 10)
+        self.assertEqual(report['examples']['invalid_amount'], [2, 3, 4, 5, 6])
+        self.assertNotIn('private-customer', str(report))
+
+    def test_multiline_record_reports_its_starting_line(self):
+        with self.assertRaises(ValidationError) as failure:
+            self.validate(HEADER + 'T1,C1,2025-01-01,"Book\nCategory",-1\nT2,C2,2025-01-01,Books,-2\n')
+        self.assertEqual(failure.exception.report['examples']['invalid_amount'], [2, 4])
 
     def test_malformed_record_and_empty_input(self):
         for text in (HEADER, HEADER + 'T1,C1,2025-01-01,Books\n'):

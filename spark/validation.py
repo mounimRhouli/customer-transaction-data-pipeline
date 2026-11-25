@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 
 HEADER = ['transaction_id', 'customer_id', 'transaction_date', 'category', 'amount']
 AMOUNT = re.compile(r'^\d{1,16}(?:\.\d{1,2})?$')
+MAX_EXAMPLES = 5
 
 
 class ValidationError(ValueError):
@@ -16,20 +17,31 @@ class ValidationError(ValueError):
 
 
 def validate_csv(path):
-    report = {'input_rows': 0, 'valid_rows': 0, 'invalid_rows': 0, 'errors': {}}
+    report = {'input_rows': 0, 'valid_rows': 0, 'invalid_rows': 0, 'errors': {}, 'examples': {}}
     seen = set()
 
-    def error(name):
+    def error(name, line=None):
         report['errors'][name] = report['errors'].get(name, 0) + 1
+        if line is not None:
+            examples = report['examples'].setdefault(name, [])
+            if len(examples) < MAX_EXAMPLES:
+                examples.append(line)
 
     with open(path, encoding='utf-8-sig', newline='') as source:
         reader = csv.reader(source, strict=True)
         try:
             header = next(reader, None)
-            if header != HEADER:
-                error('invalid_header')
+            if header is None:
+                error('empty_input')
+            elif header != HEADER:
+                error('invalid_header', 1)
             else:
-                for row in reader:
+                while True:
+                    start_line = reader.line_num + 1
+                    try:
+                        row = next(reader)
+                    except StopIteration:
+                        break
                     report['input_rows'] += 1
                     problems = []
                     if len(row) != len(HEADER):
@@ -58,12 +70,12 @@ def validate_csv(path):
                         except InvalidOperation:
                             problems.append('invalid_amount')
                     for problem in problems:
-                        error(problem)
+                        error(problem, start_line)
                     report['invalid_rows' if problems else 'valid_rows'] += 1
+                if not report['input_rows']:
+                    error('empty_input')
         except csv.Error:
-            error('malformed_csv')
-    if not report['input_rows']:
-        error('empty_input')
+            error('malformed_csv', max(1, reader.line_num))
     if report['errors']:
         raise ValidationError(report)
     return report
