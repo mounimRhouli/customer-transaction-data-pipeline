@@ -9,18 +9,20 @@ if __package__:
     from .snapshot import input_snapshot
     from .staging import publish_staged
     from .settings import database_password
+    from .quarantine import QuarantineWriter
 else:
     from validation import validate_csv
     from snapshot import input_snapshot
     from staging import publish_staged
     from settings import database_password
+    from quarantine import QuarantineWriter
 
 import psycopg2
 from pyspark.sql import SparkSession, functions as F, types as T
 
 
-def build_metrics(spark, path):
-    print('Data quality:', json.dumps(validate_csv(path), sort_keys=True), flush=True)
+def build_metrics(spark, path, reject_callback=None):
+    print('Data quality:', json.dumps(validate_csv(path, reject_callback), sort_keys=True), flush=True)
     schema = T.StructType([T.StructField(name, T.StringType(), True) for name in
         ("transaction_id", "customer_id", "transaction_date", "category", "amount")])
     raw = spark.read.option("header", True).option("multiLine", True).option("mode", "FAILFAST").schema(schema).csv(path)
@@ -81,7 +83,8 @@ def main(path):
         with input_snapshot(path) as (snapshot_path, checksum):
             record_checksum(run_id, checksum)
             spark = SparkSession.builder.appName("TransactionAnalytics").master("local[2]").config("spark.sql.shuffle.partitions", "8").getOrCreate()
-            count, customers, categories, transactions, daily = build_metrics(spark, snapshot_path)
+            with QuarantineWriter(os.getenv('PIPELINE_QUARANTINE_DIR', '/opt/pipeline/quarantine'), run_id) as quarantine:
+                count, customers, categories, transactions, daily = build_metrics(spark, snapshot_path, quarantine.write)
             publish_staged(transactions, count, run_id, mode)
             print(f"Run {run_id}: refreshed analytics for {count} transactions; SHA-256 {checksum}")
     except Exception as exc:

@@ -16,7 +16,7 @@ class ValidationError(ValueError):
         super().__init__(json.dumps(report, sort_keys=True))
 
 
-def validate_csv(path):
+def validate_csv(path, reject_callback=None):
     report = {'input_rows': 0, 'valid_rows': 0, 'invalid_rows': 0, 'errors': {}, 'examples': {}}
     seen = set()
 
@@ -71,6 +71,8 @@ def validate_csv(path):
                             problems.append('invalid_amount')
                     for problem in problems:
                         error(problem, start_line)
+                    if problems and reject_callback:
+                        reject_callback(start_line, row, problems)
                     report['invalid_rows' if problems else 'valid_rows'] += 1
                 if not report['input_rows']:
                     error('empty_input')

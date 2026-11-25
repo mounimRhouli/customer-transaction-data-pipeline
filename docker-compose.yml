@@ -12,10 +12,12 @@ x-airflow: &airflow
     PIPELINE_DB_USER: ${PIPELINE_WRITER_USER}
     PIPELINE_DB_PASSWORD: ${PIPELINE_WRITER_PASSWORD}
     PIPELINE_LOAD_MODE: ${PIPELINE_LOAD_MODE:-snapshot}
+    PIPELINE_QUARANTINE_DIR: /opt/pipeline/quarantine
   volumes:
     - ./airflow/dags:/opt/airflow/dags:ro
     - ./spark:/opt/pipeline/spark:ro
     - ./data:/opt/pipeline/data:ro
+    - ./quarantine:/opt/pipeline/quarantine
     - airflow_logs:/opt/airflow/logs
   depends_on:
     postgres:
