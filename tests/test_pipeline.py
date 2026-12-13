@@ -43,8 +43,8 @@ class PipelineTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
     def test_rerun_and_rollback(self):
         count, customers, categories, transactions, daily = build_metrics(self.spark, self.sample)
-        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot')
-        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot')
+        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot', allow_snapshot_reset=True)
+        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot', allow_snapshot_reset=True)
         with self.assertRaises(ValueError):
             publish_staged(transactions, count + 1, str(uuid.uuid4()), 'snapshot')
         with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
@@ -56,13 +56,13 @@ class PipelineTests(unittest.TestCase):
             subset = Path(directory) / 'subset.csv'
             subset.write_text('transaction_id,customer_id,transaction_date,category,amount\nT1,C1,2025-01-01,Books,1.00\n')
             new_count, new_customers, new_categories, new_transactions, new_daily = build_metrics(self.spark, str(subset))
-            publish_staged(new_transactions, new_count, str(uuid.uuid4()), 'snapshot')
+            publish_staged(new_transactions, new_count, str(uuid.uuid4()), 'snapshot', allow_snapshot_reset=True)
         with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
                               user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
             with conn.cursor() as cur:
                 cur.execute('SELECT category FROM category_metrics')
                 self.assertEqual(cur.fetchall(), [('Books',)])
-        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot')
+        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot', allow_snapshot_reset=True)
 
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE'), 'requires disposable test database')
     def test_quality_failure_is_recorded(self):
@@ -90,7 +90,7 @@ class PipelineTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
     def test_incremental_updates_late_data_and_reruns(self):
         count, customers, categories, transactions, daily = build_metrics(self.spark, self.sample)
-        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot')
+        publish_staged(transactions, count, str(uuid.uuid4()), 'snapshot', allow_snapshot_reset=True)
         with tempfile.TemporaryDirectory() as directory:
             batch = Path(directory) / 'batch.csv'
             batch.write_text('transaction_id,customer_id,transaction_date,category,amount,version,operation\nT001,C001,2025-01-02,Books,35.00,2,UPSERT\nT999,C004,2024-01-01,Books,10.00,1,UPSERT\n')
@@ -108,7 +108,7 @@ class PipelineTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
     def test_versioned_deletes_stale_replays_and_conflicts(self):
         count, _, _, snapshot, _ = build_metrics(self.spark, self.sample)
-        publish_staged(snapshot, count, str(uuid.uuid4()), 'snapshot')
+        publish_staged(snapshot, count, str(uuid.uuid4()), 'snapshot', allow_snapshot_reset=True)
         header = 'transaction_id,customer_id,transaction_date,category,amount,version,operation\n'
         with tempfile.TemporaryDirectory() as directory:
             batch = Path(directory) / 'changes.csv'
@@ -124,6 +124,8 @@ class PipelineTests(unittest.TestCase):
                     cur.execute("SELECT amount FROM transactions WHERE transaction_id='T001'")
                     self.assertEqual(cur.fetchone()[0], 35)
             apply('T001,,,,,3,DELETE')
+            with self.assertRaisesRegex(ValueError, 'explicit reset approval'):
+                publish_staged(snapshot, 6, str(uuid.uuid4()), 'snapshot')
             apply('T001,C001,2025-01-02,Books,35.00,2,UPSERT')
             apply('T001,,,,,3,DELETE')
             with self.assertRaisesRegex(ValueError, 'Equal version'):
@@ -148,7 +150,7 @@ class PipelineTests(unittest.TestCase):
             path = Path(directory) / 'data.csv'
             path.write_text('transaction_id,customer_id,transaction_date,category,amount\nT1,C1,2025-01-01,Books,1.00\n')
             count, _, _, data, _ = build_metrics(self.spark, str(path))
-            publish_staged(data, count, str(uuid.uuid4()), 'snapshot')
+            publish_staged(data, count, str(uuid.uuid4()), 'snapshot', allow_snapshot_reset=True)
             path.write_text('transaction_id,customer_id,transaction_date,category,amount,version,operation\nT1,,,,,1,DELETE\n')
             count, _, _, data, _ = build_metrics(self.spark, str(path), mode='incremental')
             run_id = str(uuid.uuid4())
@@ -165,7 +167,7 @@ class PipelineTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
     def test_concurrent_versions_preserve_the_newest(self):
         count, _, _, snapshot, _ = build_metrics(self.spark, self.sample)
-        publish_staged(snapshot, count, str(uuid.uuid4()), 'snapshot')
+        publish_staged(snapshot, count, str(uuid.uuid4()), 'snapshot', allow_snapshot_reset=True)
         with tempfile.TemporaryDirectory() as directory:
             frames = []
             for version, amount in ((1, '10.00'), (2, '20.00')):
@@ -190,7 +192,7 @@ class PipelineTests(unittest.TestCase):
     def test_jdbc_staging_publish_and_rollback(self):
         count, _, _, transactions, _ = build_metrics(self.spark, self.sample)
         run_id = str(uuid.uuid4())
-        publish_staged(transactions, count, run_id, 'snapshot')
+        publish_staged(transactions, count, run_id, 'snapshot', allow_snapshot_reset=True)
         publish_staged(transactions.withColumn('version', F.lit(1).cast('long')), count, str(uuid.uuid4()), 'incremental')
         with self.assertRaises(ValueError):
             publish_staged(transactions, count + 1, str(uuid.uuid4()), 'snapshot')

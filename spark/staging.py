@@ -21,7 +21,7 @@ def clear_stage(run_id):
             cur.execute('DELETE FROM transaction_staging WHERE run_id=%s', (run_id,))
 
 
-def publish_staged(transactions, expected_count, run_id, mode):
+def publish_staged(transactions, expected_count, run_id, mode, allow_snapshot_reset=False):
     if mode not in ('snapshot', 'incremental'):
         raise ValueError('Load mode must be snapshot or incremental')
     host = os.environ['PIPELINE_DB_HOST']
@@ -57,6 +57,9 @@ def publish_staged(transactions, expected_count, run_id, mode):
                                        'category', category, 'amount', amount) AS payload
                     FROM transaction_staging WHERE run_id=%s ORDER BY transaction_id""", (run_id,))
                 if mode == 'snapshot':
+                    cur.execute('SELECT EXISTS (SELECT 1 FROM transaction_versions WHERE version > 0)')
+                    if cur.fetchone()[0] and not allow_snapshot_reset:
+                        raise ValueError('Snapshot would erase incremental version history; explicit reset approval is required')
                     cur.execute('TRUNCATE transactions, transaction_versions')
                 cur.execute('''SELECT 1 FROM incoming_changes i JOIN transaction_versions v USING (transaction_id)
                     WHERE i.version = v.version AND i.payload <> v.payload LIMIT 1''')

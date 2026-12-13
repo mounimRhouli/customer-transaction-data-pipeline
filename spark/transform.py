@@ -92,7 +92,8 @@ def main(path):
             spark = SparkSession.builder.appName("TransactionAnalytics").master("local[2]").config("spark.sql.shuffle.partitions", "8").getOrCreate()
             with QuarantineWriter(os.getenv('PIPELINE_QUARANTINE_DIR', '/opt/pipeline/quarantine'), run_id) as quarantine:
                 count, customers, categories, transactions, daily = build_metrics(spark, snapshot_path, quarantine.write, mode)
-            publish_staged(transactions, count, run_id, mode)
+            allow_reset = os.getenv('PIPELINE_ALLOW_SNAPSHOT_RESET', 'false').lower() == 'true'
+            publish_staged(transactions, count, run_id, mode, allow_snapshot_reset=allow_reset)
             print(f"Run {run_id}: refreshed analytics for {count} transactions; SHA-256 {checksum}")
     except Exception as exc:
         record_failure(run_id, exc)
