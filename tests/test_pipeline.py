@@ -11,6 +11,8 @@ from pyspark.sql import SparkSession, functions as F
 from spark.transform import build_metrics, record_run, record_failure
 from spark.validation import ValidationError, validate_csv
 from spark.staging import publish_staged
+from unittest.mock import patch
+from spark.verify import main as verify_results
 
 
 class PipelineTests(unittest.TestCase):
@@ -149,7 +151,11 @@ class PipelineTests(unittest.TestCase):
             publish_staged(data, count, str(uuid.uuid4()), 'snapshot')
             path.write_text('transaction_id,customer_id,transaction_date,category,amount,version,operation\nT1,,,,,1,DELETE\n')
             count, _, _, data, _ = build_metrics(self.spark, str(path), mode='incremental')
-            publish_staged(data, count, str(uuid.uuid4()), 'incremental')
+            run_id = str(uuid.uuid4())
+            with patch.dict(os.environ, {'AIRFLOW_CTX_DAG_RUN_ID': run_id}):
+                record_run(run_id, str(path), 'incremental')
+                publish_staged(data, count, run_id, 'incremental')
+                verify_results()
         with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
                               user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as conn:
             with conn.cursor() as cur:

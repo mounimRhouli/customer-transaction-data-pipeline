@@ -15,9 +15,9 @@ def main():
             run = cur.fetchone()
             if not run or run[0] != 'success':
                 raise ValueError('No successful refresh for this Airflow run')
-            cur.execute("SELECT COUNT(*), SUM(amount) FROM transactions")
+            cur.execute("SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM transactions")
             count, total = cur.fetchone()
-            cur.execute("SELECT SUM(transaction_count), SUM(total_amount) FROM daily_metrics")
+            cur.execute("SELECT COALESCE(SUM(transaction_count), 0), COALESCE(SUM(total_amount), 0) FROM daily_metrics")
             daily_count, daily_total = cur.fetchone()
             if count != run[1] or count != daily_count or total != daily_total:
                 raise ValueError('Published snapshot does not reconcile')
