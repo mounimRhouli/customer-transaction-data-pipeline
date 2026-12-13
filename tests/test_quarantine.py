@@ -28,3 +28,20 @@ class QuarantineTests(unittest.TestCase):
             with QuarantineWriter(directory, 'run-2') as writer:
                 validate_csv(path, writer.write)
             self.assertFalse((Path(directory) / 'run-2.jsonl').exists())
+
+    def test_quarantine_write_failure_stops_processing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'input.csv'
+            path.write_text('transaction_id,customer_id,transaction_date,category,amount\nT1,C1,2025-01-01,Books,-1\n')
+            def cannot_write(*_):
+                raise OSError('quarantine unavailable')
+            with self.assertRaisesRegex(OSError, 'quarantine unavailable'):
+                validate_csv(path, cannot_write)
+
+    def test_malformed_csv_reports_parser_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'input.csv'
+            path.write_text('transaction_id,customer_id,transaction_date,category,amount\nT1,C1,2025-01-01,"unclosed')
+            with self.assertRaises(ValidationError) as failure:
+                validate_csv(path)
+            self.assertIn('malformed_csv', failure.exception.report['errors'])
