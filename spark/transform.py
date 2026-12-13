@@ -2,6 +2,7 @@
 import os
 import sys
 import json
+import logging
 import uuid
 
 if __package__:
@@ -96,7 +97,10 @@ def main(path):
             publish_staged(transactions, count, run_id, mode, allow_snapshot_reset=allow_reset)
             print(f"Run {run_id}: refreshed analytics for {count} transactions; SHA-256 {checksum}")
     except Exception as exc:
-        record_failure(run_id, exc)
+        try:
+            record_failure(run_id, exc)
+        except Exception:
+            logging.exception('Unable to record failure for run %s; preserving original error', run_id)
         raise
     finally:
         if spark:
