@@ -80,12 +80,12 @@ def record_checksum(run_id, checksum):
             cursor.execute('UPDATE pipeline_runs SET input_sha256=%s WHERE run_id=%s', (checksum, run_id))
 
 
-def main(path):
+def main(path, source_label=None):
     run_id = str(uuid.uuid4())
     mode = os.getenv('PIPELINE_LOAD_MODE', 'snapshot')
     if mode not in ('snapshot', 'incremental'):
         raise ValueError('PIPELINE_LOAD_MODE must be snapshot or incremental')
-    record_run(run_id, path, mode)
+    record_run(run_id, source_label or path, mode)
     spark = None
     try:
         with input_snapshot(path) as (snapshot_path, checksum):

@@ -15,12 +15,12 @@ with DAG(
 ) as dag:
     check_input = BashOperator(
         task_id="check_input",
-        bash_command="test -s /opt/pipeline/data/transactions.csv && echo 'Input file is available'",
+        bash_command="if [ -n \"${PIPELINE_INPUT_DIR:-}\" ]; then test -d \"$PIPELINE_INPUT_DIR\"; else test -s /opt/pipeline/data/transactions.csv; fi",
         execution_timeout=timedelta(minutes=2),
     )
     refresh = BashOperator(
         task_id="refresh_analytics",
-        bash_command="python /opt/pipeline/spark/transform.py /opt/pipeline/data/transactions.csv",
+        bash_command="if [ -n \"${PIPELINE_INPUT_DIR:-}\" ]; then python /opt/pipeline/spark/batch.py; else python /opt/pipeline/spark/transform.py /opt/pipeline/data/transactions.csv; fi",
         execution_timeout=timedelta(minutes=30),
     )
     verify = BashOperator(

@@ -3,6 +3,7 @@
 !.env.example
 .secrets/
 /quarantine/
+/data/inbox/
 /benchmarks/results/
 __pycache__/
 *.py[cod]
