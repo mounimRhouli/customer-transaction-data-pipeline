@@ -2,10 +2,10 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from http.server import HTTPServer
 from threading import Thread
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
-from dashboard.app import Handler, analytics_tables, compare_runs, history_rows, quality_details, status_label, trend_svg
+from dashboard.app import Handler, analytics_tables, compare_runs, history_rows, quality_details, render, status_label, trend_svg
 
 
 class DashboardTests(unittest.TestCase):
@@ -77,3 +77,16 @@ class DashboardTests(unittest.TestCase):
             server.shutdown()
             thread.join()
             server.server_close()
+
+    def test_dashboard_uses_read_only_repeatable_read_transaction(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [(0, 0, 0), None, (0,)]
+        cursor.fetchall.side_effect = [[], [], [], [], []]
+        client = MagicMock()
+        client.__enter__.return_value = connection
+        env = {'PIPELINE_DB_HOST': 'db', 'PIPELINE_DB_NAME': 'analytics',
+               'PIPELINE_DB_USER': 'reader', 'PIPELINE_DB_PASSWORD': 'test'}
+        with patch.dict('os.environ', env, clear=True), patch('dashboard.app.psycopg2.connect', return_value=client):
+            self.assertIn('Transaction analytics', render())
+        connection.set_session.assert_called_once_with(isolation_level='REPEATABLE READ', readonly=True)
