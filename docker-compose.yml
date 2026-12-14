@@ -35,7 +35,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: airflow
     ports:
-      - '127.0.0.1:5433:5432'
+      - '127.0.0.1:${POSTGRES_PORT:-5433}:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres:/docker-entrypoint-initdb.d:ro
@@ -106,7 +106,7 @@ services:
       PIPELINE_DB_USER: ${PIPELINE_READER_USER}
       PIPELINE_DB_PASSWORD: ${PIPELINE_READER_PASSWORD}
     ports:
-      - '127.0.0.1:8501:8501'
+      - '127.0.0.1:${DASHBOARD_PORT:-8501}:8501'
     volumes:
       - ./dashboard:/opt/pipeline/dashboard:ro
       - ./spark:/opt/pipeline/spark:ro

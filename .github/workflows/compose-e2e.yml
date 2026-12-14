@@ -1,0 +1,33 @@
+name: Docker end-to-end
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      POSTGRES_PORT: '15433'
+      AIRFLOW_PORT: '18088'
+      DASHBOARD_PORT: '18501'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and initialize isolated stack
+        run: docker compose -p pipeline-ci --env-file .env.example up -d --build
+      - name: Run complete Airflow DAG
+        run: docker compose -p pipeline-ci --env-file .env.example exec -T airflow-scheduler airflow dags test customer_transaction_analytics 2025-01-05
+      - name: Check published results and dashboard
+        run: |
+          docker compose -p pipeline-ci --env-file .env.example exec -T postgres psql -U pipeline -d analytics -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF (SELECT COUNT(*) FROM transactions) <> 1200 OR (SELECT SUM(amount) FROM transactions) <> 184336.65 THEN RAISE EXCEPTION 'Unexpected results'; END IF; END \$\$;"
+          curl --retry 10 --retry-delay 3 --retry-connrefused -fsS http://localhost:18501/ -o /dev/null
+      - name: Exercise hardened application containers
+        run: |
+          docker compose -p pipeline-ci --env-file .env.example -f docker-compose.yml -f deploy/compose.hardened.yml up -d
+          docker compose -p pipeline-ci --env-file .env.example -f docker-compose.yml -f deploy/compose.hardened.yml exec -T airflow-scheduler airflow dags test customer_transaction_analytics 2025-01-06
+      - name: Show logs after failure
+        if: failure()
+        run: docker compose -p pipeline-ci --env-file .env.example logs --tail=100
+      - name: Remove isolated stack
+        if: always()
+        run: docker compose -p pipeline-ci --env-file .env.example down -v
