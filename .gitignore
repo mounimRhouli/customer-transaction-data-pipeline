@@ -5,6 +5,7 @@
 /quarantine/
 /data/inbox/
 /benchmarks/results/
+*.dump
 __pycache__/
 *.py[cod]
 .pytest_cache/
