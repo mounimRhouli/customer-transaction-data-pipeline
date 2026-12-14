@@ -110,7 +110,7 @@ Category names are trimmed but case-sensitive. Amounts are synthetic decimal val
 
 ## Tests and existing database migration
 
-The CI workflow provisions a disposable PostgreSQL database and runs the validation and integration tests. To test locally in a Python environment with Java 17, PySpark 3.5.0 and psycopg2 installed, run `python -m unittest discover -s tests -v`. Database integration tests require `PIPELINE_TEST_DATABASE` and connection variables pointing to a **disposable** initialized database; the tests replace its analytics tables. JDBC integration tests also require `PIPELINE_TEST_JDBC` and the PostgreSQL JDBC driver on Spark's classpath. See the workflow for the exact setup.
+The CI workflow provisions a disposable PostgreSQL database and runs the validation and integration tests. To run the tests locally, use Java 17 and a Python 3.11 virtual environment, install the CI dependencies with `python -m pip install -r requirements-ci.txt`, then run `python -m unittest discover -s tests -v`. Database integration tests require `PIPELINE_TEST_DATABASE` and connection variables pointing to a **disposable** initialized database because the tests replace its analytics tables. JDBC integration tests also require `PIPELINE_TEST_JDBC` and the PostgreSQL JDBC driver on Spark's classpath. See the workflow for the exact setup.
 
 The separate Docker end-to-end workflow builds a clean isolated stack, runs the Airflow DAG, checks the results, exercises the hardened overlay, and tests inbox replay handling. The repository currently has no selected license; the owner should choose one before inviting reuse or contributions.
 
