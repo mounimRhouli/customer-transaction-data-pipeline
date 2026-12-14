@@ -2,6 +2,8 @@
 
 The default Compose setup is a local demonstration, not a hardened production deployment. It binds its ports to localhost. Before sharing a deployment, use TLS, an authenticated reverse proxy for the dashboard, network isolation, backups, a managed secret store, and an operating procedure for role rotation and incident recovery.
 
+For local or staging experiments, `deploy/compose.hardened.yml` drops Linux capabilities, prevents privilege escalation and limits processes on the application services. Apply it with `docker compose -f docker-compose.yml -f deploy/compose.hardened.yml up -d --build`. It does not provide TLS, authentication for the dashboard, secret management, or a production-ready deployment. Spark needs adequate memory and process limits; tune them for the workload. The Dockerfile pins base-image digests for reproducibility: review and update them intentionally to receive security fixes.
+
 Copy `.env.example` to `.env` and replace **all** example passwords and both Airflow keys. Never commit the resulting file. Generate a unique Fernet key and webserver key with Python:
 
 ```powershell

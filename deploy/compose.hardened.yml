@@ -1,0 +1,14 @@
+# Defense in depth for local or staging experiments. Not a production deployment.
+services:
+  airflow-webserver:
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 512
+  airflow-scheduler:
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 512
+  dashboard:
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
