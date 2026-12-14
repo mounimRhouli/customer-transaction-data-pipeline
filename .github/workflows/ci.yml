@@ -36,6 +36,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Use PostgreSQL 16 clients for backup and restore
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/pg_restore ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client-16
+          fi
+          echo '/usr/lib/postgresql/16/bin' >> "$GITHUB_PATH"
       - run: pip install pyspark==3.5.0 psycopg2-binary==2.9.9
       - name: Install verified PostgreSQL JDBC driver
         run: |
