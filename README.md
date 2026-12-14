@@ -2,14 +2,17 @@
 
 An end-to-end data engineering example that uses Apache Airflow, PySpark, Docker, and PostgreSQL to process customer transactions and generate analytics.
 
+The example asks how transaction activity, customer spending, and category totals change over time. It uses generated data for demonstration and does not represent a real business or currency.
+
 ## What it does
 
 Airflow runs a daily job that copies and validates a CSV input, stages it in PostgreSQL with PySpark, and atomically publishes transaction analytics. The input is synthetic; the amounts are illustrative and have no assigned currency.
 
 ```text
-CSV snapshot -> Airflow task -> PySpark validation and aggregation -> PostgreSQL
-                    |                                                    |
-            input / refresh / verify                               dashboard + SQL
+CSV snapshot or versioned incremental batch
+  -> Airflow input check -> private copy + checksum -> validation / quarantine
+  -> Spark JDBC staging -> PostgreSQL atomic publish -> Airflow verification
+                                                       -> dashboard + SQL
 ```
 
 The tables are `transactions` (one row per transaction), `customer_metrics` (one row per customer), `category_metrics` (one row per category), and `daily_metrics` (one row per date). `pipeline_runs` records attempts, SHA-256 checksums, load modes, status and quality reports. A failed validation or publish leaves the previous published data intact. In the default snapshot mode, each successful run replaces the complete dataset, including removing IDs no longer present in the input. Incremental mode is also available as described below.
@@ -49,6 +52,8 @@ docker compose exec postgres psql -U pipeline -d analytics -c "SELECT * FROM cat
 The default input contains 1,200 deterministic synthetic transactions across 2025. The separate six-row test fixture has a total amount of 344.50; customer C001 has three transactions totaling 90.50. Regenerate the default input with `python scripts/generate_data.py`.
 
 With the checked-in dataset, the expected snapshot contains 1,200 transactions, 150 customers and a total amount of 184,336.65.
+
+For a complete local demo, trigger the DAG in snapshot mode, check those totals in the dashboard, then use the incremental example in the [data dictionary](docs/data-dictionary.md). When using incremental mode, configure the inbox as described below and trigger a new DAG run. The data is synthetic; the dashboard illustrates the calculations rather than real-world results.
 
 After a successful run, open the read-only dashboard at http://localhost:8501. It displays totals, daily and monthly trends, top customers, category shares, latest run status and data quality. It compares the latest two successful runs and warns when counts or amounts change by 50% or more. Select **View run history** for the latest 50 attempts, including their duration, checksum, counts and quality details. Amounts in the sample have no assigned currency.
 
@@ -106,6 +111,8 @@ Category names are trimmed but case-sensitive. Amounts are synthetic decimal val
 ## Tests and existing database migration
 
 The CI workflow provisions a disposable PostgreSQL database and runs the validation and integration tests. To test locally in a Python environment with Java 17, PySpark 3.5.0 and psycopg2 installed, run `python -m unittest discover -s tests -v`. Database integration tests require `PIPELINE_TEST_DATABASE` and connection variables pointing to a **disposable** initialized database; the tests replace its analytics tables. JDBC integration tests also require `PIPELINE_TEST_JDBC` and the PostgreSQL JDBC driver on Spark's classpath. See the workflow for the exact setup.
+
+The separate Docker end-to-end workflow builds a clean isolated stack, runs the Airflow DAG, checks the results, exercises the hardened overlay, and tests inbox replay handling. The repository currently has no selected license; the owner should choose one before inviting reuse or contributions.
 
 The bootstrap service applies numbered additive migrations to existing analytics databases and records them in `schema_migrations`; it does not delete the volume. Read [deployment and credential guidance](docs/deployment.md) before changing passwords or encryption keys on an existing installation.
 

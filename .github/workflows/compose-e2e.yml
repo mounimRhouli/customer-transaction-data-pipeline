@@ -25,6 +25,15 @@ jobs:
         run: |
           docker compose -p pipeline-ci --env-file .env.example -f docker-compose.yml -f deploy/compose.hardened.yml up -d
           docker compose -p pipeline-ci --env-file .env.example -f docker-compose.yml -f deploy/compose.hardened.yml exec -T airflow-scheduler airflow dags test customer_transaction_analytics 2025-01-06
+      - name: Test incremental inbox and replay
+        run: |
+          printf 'transaction_id,customer_id,transaction_date,category,amount,version,operation\nTEST001,C001,2025-01-01,Books,10.00,1,UPSERT\n' | docker compose -p pipeline-ci --env-file .env.example exec -T airflow-scheduler sh -c 'mkdir -p /tmp/ci-inbox; cat > /tmp/ci-inbox/001.csv'
+          docker compose -p pipeline-ci --env-file .env.example exec -T -e PIPELINE_LOAD_MODE=incremental -e PIPELINE_INPUT_DIR=/tmp/ci-inbox airflow-scheduler python /opt/pipeline/spark/batch.py
+          set +e
+          docker compose -p pipeline-ci --env-file .env.example exec -T -e PIPELINE_LOAD_MODE=incremental -e PIPELINE_INPUT_DIR=/tmp/ci-inbox airflow-scheduler python /opt/pipeline/spark/batch.py
+          status=$?
+          set -e
+          test "$status" -eq 99
       - name: Show logs after failure
         if: failure()
         run: docker compose -p pipeline-ci --env-file .env.example logs --tail=100
