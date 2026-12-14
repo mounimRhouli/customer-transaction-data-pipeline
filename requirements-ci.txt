@@ -1,2 +1,2 @@
+-r airflow/requirements.txt
 pyspark==3.5.10
-psycopg2-binary==2.9.9

@@ -4,7 +4,9 @@ The default Compose setup is a local demonstration, not a hardened production de
 
 For local or staging experiments, `deploy/compose.hardened.yml` drops Linux capabilities, prevents privilege escalation and limits processes on the application services. Apply it with `docker compose -f docker-compose.yml -f deploy/compose.hardened.yml up -d --build`. It does not provide TLS, authentication for the dashboard, secret management, or a production-ready deployment. Spark needs adequate memory and process limits; tune them for the workload. The Dockerfile pins base-image digests for reproducibility: review and update them intentionally to receive security fixes.
 
-The non-blocking Python dependency audit workflow publishes a JSON report and warns if the scan fails or finds issues. It covers the separately installed PySpark and PostgreSQL Python dependencies plus the scanner environment; it is not a scan of the full Airflow image, operating-system packages, or container images. Review its logs and reports, and add image and infrastructure scanning appropriate to the deployment.
+The application uses the slim Airflow 2.8.1 image with the PostgreSQL provider. This lets the pipeline use patched setuptools without the older pin from the optional Google provider in the full image.
+
+The non-blocking Python dependency audit publishes a JSON report of the installed CI environment, including PySpark, the PostgreSQL driver, setuptools, and the scanner. Review the report for findings even when the workflow passes. Container images and operating-system packages require separate scans.
 
 Copy `.env.example` to `.env` and replace **all** example passwords and both Airflow keys. Never commit the resulting file. Generate a unique Fernet key and webserver key with Python:
 
