@@ -27,6 +27,8 @@ Keep the file paths and contents protected. Local Compose file-backed secrets ar
 
 For monitoring, run `docker compose exec airflow-scheduler python /opt/pipeline/spark/monitor.py`. It exits nonzero if the latest run failed, no runs exist, or a running attempt exceeds `PIPELINE_STALE_MINUTES` (default 60). Set `PIPELINE_MAX_SUCCESS_AGE_HOURS` to a positive number to alert if the last successful run is too old; zero disables freshness checks. The command does not send notifications or change database records. Investigate interrupted attempts and remove abandoned staging rows only after confirming no matching job is still running. Quarantine files can contain input values; restrict access and establish a retention period appropriate to the data.
 
+Optionally enable the `customer_transaction_monitor` DAG in Airflow. It runs the same check hourly and marks its task failed when the check is unhealthy, making the alert visible in the Airflow UI and logs. It starts paused in the default setup and does not send email or external notifications. Connect a deployment-specific alerting service if notifications outside Airflow are required.
+
 ## Incident recovery
 
 1. Check the Airflow run and task logs, and verify whether its process is still active. A stale timestamp alone does not prove the process is dead.
