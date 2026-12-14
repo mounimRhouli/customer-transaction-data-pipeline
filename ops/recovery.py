@@ -8,7 +8,7 @@ from pathlib import Path
 
 import psycopg2
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'spark'))
-from settings import database_password
+from settings import database_password, database_ssl_options
 
 
 def eligible(status, completed_at, now, min_age_hours):
@@ -48,7 +48,7 @@ def main():
     if args.stale_hours < 1 or (args.apply and not args.cleanup):
         parser.error('stale-hours must be positive and --apply requires --cleanup')
     with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
-                          user=os.environ['PIPELINE_DB_USER'], password=database_password()) as conn:
+                          user=os.environ['PIPELINE_DB_USER'], password=database_password(), **database_ssl_options()) as conn:
         result = cleanup(conn, args.cleanup, args.stale_hours, args.apply) if args.cleanup else inspect(conn, args.stale_hours)
     print(json.dumps(result, default=str))
 

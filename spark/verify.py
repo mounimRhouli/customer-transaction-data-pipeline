@@ -2,14 +2,14 @@
 import os
 import psycopg2
 if __package__:
-    from .settings import database_password
+    from .settings import database_password, database_ssl_options
 else:
-    from settings import database_password
+    from settings import database_password, database_ssl_options
 
 
 def main():
     with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
-                          user=os.environ['PIPELINE_DB_USER'], password=database_password()) as conn:
+                          user=os.environ['PIPELINE_DB_USER'], password=database_password(), **database_ssl_options()) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT status, COALESCE(published_count, input_count) FROM pipeline_runs WHERE airflow_run_id=%s ORDER BY started_at DESC LIMIT 1", (os.environ['AIRFLOW_CTX_DAG_RUN_ID'],))
             run = cur.fetchone()

@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 
 import psycopg2
 if __package__:
-    from .settings import database_password
+    from .settings import database_password, database_ssl_options
 else:
-    from settings import database_password
+    from settings import database_password, database_ssl_options
 
 
 def assess_runs(runs, now, stale_minutes, last_success=None, max_success_age_hours=None):
@@ -29,7 +29,7 @@ def main():
     if max_age < 0:
         raise ValueError('PIPELINE_MAX_SUCCESS_AGE_HOURS must be nonnegative')
     with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
-                          user=os.environ['PIPELINE_DB_USER'], password=database_password()) as conn:
+                          user=os.environ['PIPELINE_DB_USER'], password=database_password(), **database_ssl_options()) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT run_id, status, started_at FROM pipeline_runs WHERE status = 'running' OR run_id = (SELECT run_id FROM pipeline_runs ORDER BY started_at DESC, run_id DESC LIMIT 1) ORDER BY started_at DESC, run_id DESC")
             runs = [dict(zip(('run_id', 'status', 'started_at'), row)) for row in cur.fetchall()]

@@ -9,13 +9,13 @@ if __package__:
     from .validation import validate_csv
     from .snapshot import input_snapshot
     from .staging import publish_staged
-    from .settings import database_password
+    from .settings import database_password, database_ssl_options
     from .quarantine import QuarantineWriter
 else:
     from validation import validate_csv
     from snapshot import input_snapshot
     from staging import publish_staged
-    from settings import database_password
+    from settings import database_password, database_ssl_options
     from quarantine import QuarantineWriter
 
 import psycopg2
@@ -62,20 +62,20 @@ def build_metrics(spark, path, reject_callback=None, mode='snapshot'):
 
 
 def record_run(run_id, path, mode='snapshot'):
-    with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=database_password()) as connection:
+    with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=database_password(), **database_ssl_options()) as connection:
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO pipeline_runs (run_id, airflow_run_id, status, input_file, load_mode) VALUES (%s, %s, 'running', %s, %s)", (run_id, os.environ.get('AIRFLOW_CTX_DAG_RUN_ID'), path, mode))
 
 
 def record_failure(run_id, exc):
     report = getattr(exc, 'report', None)
-    with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=database_password()) as connection:
+    with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=database_password(), **database_ssl_options()) as connection:
         with connection.cursor() as cursor:
             cursor.execute("UPDATE pipeline_runs SET status='failed', completed_at=now(), input_count=%s, quality_report=%s::jsonb, error_message=%s WHERE run_id=%s", (report.get('input_rows') if report else None, json.dumps(report) if report else None, str(exc)[:2000], run_id))
 
 
 def record_checksum(run_id, checksum):
-    with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=database_password()) as connection:
+    with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'], user=os.environ['PIPELINE_DB_USER'], password=database_password(), **database_ssl_options()) as connection:
         with connection.cursor() as cursor:
             cursor.execute('UPDATE pipeline_runs SET input_sha256=%s WHERE run_id=%s', (checksum, run_id))
 

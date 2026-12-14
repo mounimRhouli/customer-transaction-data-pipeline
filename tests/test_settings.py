@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from spark.settings import database_password
+from spark.settings import database_password, database_ssl_options
 
 
 class SettingsTests(unittest.TestCase):
@@ -17,3 +17,10 @@ class SettingsTests(unittest.TestCase):
     def test_environment_fallback(self):
         with patch.dict(os.environ, {'PIPELINE_DB_PASSWORD': 'fallback'}, clear=True):
             self.assertEqual(database_password(), 'fallback')
+
+    def test_tls_configuration_is_validated(self):
+        with patch.dict(os.environ, {'PIPELINE_DB_SSLMODE': 'verify-full', 'PIPELINE_DB_SSLROOTCERT': '/certs/ca.pem'}, clear=True):
+            self.assertEqual(database_ssl_options(), {'sslmode': 'verify-full', 'sslrootcert': '/certs/ca.pem'})
+        with patch.dict(os.environ, {'PIPELINE_DB_SSLMODE': 'invalid'}, clear=True):
+            with self.assertRaises(ValueError):
+                database_ssl_options()

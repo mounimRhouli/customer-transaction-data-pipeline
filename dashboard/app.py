@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import psycopg2
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'spark'))
-from settings import database_password
+from settings import database_password, database_ssl_options
 
 
 def status_label(status, stale_count):
@@ -79,7 +79,7 @@ def history_rows(runs):
 
 def render_history():
     with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
-                          user=os.environ['PIPELINE_DB_USER'], password=database_password()) as conn:
+                          user=os.environ['PIPELINE_DB_USER'], password=database_password(), **database_ssl_options()) as conn:
         conn.set_session(isolation_level='REPEATABLE READ', readonly=True)
         with conn.cursor() as cur:
             cur.execute('SELECT run_id, status, load_mode, started_at, completed_at, input_count, published_count, input_sha256, quality_report, error_message FROM pipeline_runs ORDER BY started_at DESC, run_id DESC LIMIT 50')
@@ -91,7 +91,7 @@ def render_history():
 
 def render():
     with psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
-                          user=os.environ['PIPELINE_DB_USER'], password=database_password()) as conn:
+                          user=os.environ['PIPELINE_DB_USER'], password=database_password(), **database_ssl_options()) as conn:
         conn.set_session(isolation_level='REPEATABLE READ', readonly=True)
         with conn.cursor() as cur:
             cur.execute('SELECT COUNT(*), COALESCE(SUM(amount),0), COUNT(DISTINCT customer_id) FROM transactions')

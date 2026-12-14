@@ -1,18 +1,19 @@
 """Partitioned JDBC staging followed by an atomic PostgreSQL publication."""
 import json
 import os
+from urllib.parse import urlencode
 
 import psycopg2
 from pyspark.sql import functions as F
 if __package__:
-    from .settings import database_password
+    from .settings import database_password, database_ssl_options
 else:
-    from settings import database_password
+    from settings import database_password, database_ssl_options
 
 
 def connection():
     return psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
-                            user=os.environ['PIPELINE_DB_USER'], password=database_password())
+                            user=os.environ['PIPELINE_DB_USER'], password=database_password(), **database_ssl_options())
 
 
 def clear_stage(run_id):
@@ -27,7 +28,7 @@ def publish_staged(transactions, expected_count, run_id, mode, allow_snapshot_re
     host = os.environ['PIPELINE_DB_HOST']
     database = os.environ['PIPELINE_DB_NAME']
     port = int(os.getenv('PIPELINE_DB_PORT', '5432'))
-    url = f'jdbc:postgresql://{host}:{port}/{database}'
+    url = f'jdbc:postgresql://{host}:{port}/{database}?' + urlencode(database_ssl_options())
     clear_stage(run_id)
     try:
         (transactions.withColumn('run_id', F.lit(run_id)).select('run_id', 'transaction_id', 'customer_id', 'transaction_date', 'category', 'amount', 'version', 'operation')

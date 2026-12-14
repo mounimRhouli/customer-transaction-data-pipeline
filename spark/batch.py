@@ -5,11 +5,11 @@ import sys
 
 import psycopg2
 if __package__:
-    from .settings import database_password
+    from .settings import database_password, database_ssl_options
     from .snapshot import input_snapshot
     from .transform import main as process
 else:
-    from settings import database_password
+    from settings import database_password, database_ssl_options
     from snapshot import input_snapshot
     from transform import main as process
 
@@ -35,7 +35,7 @@ def main(directory):
     if maximum < 1:
         raise ValueError('PIPELINE_MAX_BATCHES must be positive')
     conn = psycopg2.connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
-                            user=os.environ['PIPELINE_DB_USER'], password=database_password())
+                            user=os.environ['PIPELINE_DB_USER'], password=database_password(), **database_ssl_options())
     conn.autocommit = True
     try:
         with conn.cursor() as cursor:
