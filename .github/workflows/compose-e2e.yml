@@ -19,12 +19,16 @@ jobs:
         run: docker compose -p pipeline-ci --env-file .env.example exec -T airflow-scheduler airflow dags test customer_transaction_analytics 2025-01-05
       - name: Check published results and dashboard
         run: |
+          docker compose -p pipeline-ci --env-file .env.example exec -T postgres psql -U pipeline -d airflow -Atc "SELECT state FROM dag_run WHERE dag_id='customer_transaction_analytics' AND run_id='manual__2025-01-05T00:00:00+00:00'" | grep -qx success
           docker compose -p pipeline-ci --env-file .env.example exec -T postgres psql -U pipeline -d analytics -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF (SELECT COUNT(*) FROM transactions) <> 1200 OR (SELECT SUM(amount) FROM transactions) <> 184336.65 THEN RAISE EXCEPTION 'Unexpected results'; END IF; END \$\$;"
           curl --retry 10 --retry-delay 3 --retry-connrefused -fsS http://localhost:18501/ -o /dev/null
       - name: Exercise hardened application containers
         run: |
           docker compose -p pipeline-ci --env-file .env.example -f docker-compose.yml -f deploy/compose.hardened.yml up -d
           docker compose -p pipeline-ci --env-file .env.example -f docker-compose.yml -f deploy/compose.hardened.yml exec -T airflow-scheduler airflow dags test customer_transaction_analytics 2025-01-06
+          docker compose -p pipeline-ci --env-file .env.example exec -T postgres psql -U pipeline -d airflow -Atc "SELECT state FROM dag_run WHERE dag_id='customer_transaction_analytics' AND run_id='manual__2025-01-06T00:00:00+00:00'" | grep -qx success
+          docker compose -p pipeline-ci --env-file .env.example exec -T airflow-scheduler airflow dags test customer_transaction_monitor 2025-01-08
+          docker compose -p pipeline-ci --env-file .env.example exec -T postgres psql -U pipeline -d airflow -Atc "SELECT state FROM dag_run WHERE dag_id='customer_transaction_monitor' AND run_id='manual__2025-01-08T00:00:00+00:00'" | grep -qx success
       - name: Test incremental inbox and replay
         run: |
           printf 'transaction_id,customer_id,transaction_date,category,amount,version,operation\nTEST001,C001,2025-01-01,Books,10.00,1,UPSERT\n' | docker compose -p pipeline-ci --env-file .env.example exec -T airflow-scheduler sh -c 'mkdir -p /tmp/ci-inbox; cat > /tmp/ci-inbox/001.csv'
