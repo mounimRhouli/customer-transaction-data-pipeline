@@ -119,7 +119,7 @@ To benchmark synthetic local computation without changing a database, run from P
 docker compose run --rm --no-deps -v "${PWD}:/workspace" -w /workspace airflow-scheduler python scripts/benchmark.py --rows 10000 --output benchmarks/results/local.json
 ```
 
-The report records generation, validation, Spark startup and aggregation times, Python `tracemalloc` peak, and sampled JVM heap. It excludes JDBC, Airflow scheduling, database loading, full process RSS and unsampled memory peaks. Results are machine-specific and the output directory is ignored by Git.
+The report records generation, validation, Spark startup and aggregation times, Python `tracemalloc` peak, and sampled JVM heap. By default it excludes JDBC and database loading. To include JDBC publication, use `--jdbc --confirm-disposable-database` with `PIPELINE_TEST_DATABASE=1` and a database name ending in `_test`; **the benchmark replaces that database's analytics data**. Airflow scheduling, full process RSS and unsampled memory peaks remain excluded. Results are machine-specific and the output directory is ignored by Git.
 
 ## Troubleshooting
 
