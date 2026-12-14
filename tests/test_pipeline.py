@@ -7,12 +7,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg2
+from psycopg2.extensions import cursor as PgCursor
 from pyspark.sql import SparkSession, functions as F
 from spark.transform import build_metrics, record_run, record_failure
 from spark.validation import ValidationError, validate_csv
 from spark.staging import publish_staged
 from unittest.mock import patch
 from spark.verify import main as verify_results
+from dashboard.app import render as render_dashboard
 
 
 class PipelineTests(unittest.TestCase):
@@ -187,6 +189,32 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(cur.fetchone(), (20, 2))
                 cur.execute('SELECT SUM(total_amount) FROM category_metrics')
                 self.assertEqual(cur.fetchone()[0], 334.50)
+
+    @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
+    def test_dashboard_reads_one_snapshot_during_concurrent_change(self):
+        count, _, _, snapshot, _ = build_metrics(self.spark, self.sample)
+        publish_staged(snapshot, count, str(uuid.uuid4()), 'snapshot', allow_snapshot_reset=True)
+        real_connect = psycopg2.connect
+        class RacingCursor(PgCursor):
+            def execute(self, query, params=None):
+                self.first_totals = query.startswith('SELECT COUNT(*), COALESCE(SUM(amount),0)')
+                return super().execute(query, params)
+            def fetchone(self):
+                result = super().fetchone()
+                if self.first_totals:
+                    self.first_totals = False
+                    with real_connect(host=os.environ['PIPELINE_DB_HOST'], dbname=os.environ['PIPELINE_DB_NAME'],
+                                      user=os.environ['PIPELINE_DB_USER'], password=os.environ['PIPELINE_DB_PASSWORD']) as other:
+                        with other.cursor() as cur:
+                            cur.execute("UPDATE category_metrics SET total_amount=145 WHERE category='Books'")
+                return result
+        try:
+            with patch('dashboard.app.psycopg2.connect', side_effect=lambda **kwargs: real_connect(cursor_factory=RacingCursor, **kwargs)):
+                page = render_dashboard()
+            self.assertIn('69.00', page)
+            self.assertNotIn('145.00', page)
+        finally:
+            publish_staged(snapshot, count, str(uuid.uuid4()), 'snapshot', allow_snapshot_reset=True)
 
     @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE') and os.environ.get('PIPELINE_TEST_JDBC'), 'requires JDBC and a disposable test database')
     def test_jdbc_staging_publish_and_rollback(self):
